@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **The development pins move to Cicero 0.1.17 and specimens 0.1.1** (2026-11-30, the review of 2026-11-30). The suite proved Caster on Cicero 0.1.10, seven releases behind the Cicero the CLI ships beside it, so the checks that hold a print to the page Cicero presented ran on the old engine. Specimens 0.1.1 depends on common 0.1.2, so the lockfile now resolves common once, where specimens 0.1.0 brought 0.1.1 beside it. One case turned red and was a stale expectation: since Cicero 0.1.14 the engine refuses text standing directly in the body at intake, naming its first words, so `test/bareBodyText.test.ts` now holds Cicero's refusal, and Caster's own census of that text (`assertNothingBeside`) is no longer reached under Cicero. The generated-text marker's literal in `src/adapters/reify.ts` stays until common 0.1.3 is released: 0.1.2 does not export `GENERATED_ATTRIBUTE`.
+
 ## 0.2.15 — 2026-11-23
 
 - **A PNG behind an address that names no type loads the decoder** (2026-11-23, found in the ADM2 editor's print panel once its crest printed: the crest has an alpha channel and reaches the page behind a `blob:` address, and the print was refused with `the 'fastPng' capability was not loaded`). `surveyNeeds` loaded fast-png only for an `<img>` whose address ends in `.png`, so a `blob:`, a `data:image/png` or an extension-less PNG that needed its samples decoded refused. An image now counts unless its address names another type (`data:image/…` other than PNG, or `.jpg`, `.jpeg`, `.gif`, `.webp`, `.avif`, `.svg`); a document whose images all name another type still never downloads the decoder. A background-image PNG is still not counted. `test/running-image.test.ts` holds a PNG with alpha behind both addresses.
