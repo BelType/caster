@@ -9,15 +9,15 @@ importers:
   .:
     dependencies:
       '@beltype/common':
-        specifier: 0.1.2
-        version: 0.1.2
+        specifier: 0.1.3
+        version: 0.1.3
     devDependencies:
       '@beltype/cicero':
         specifier: 0.1.17
         version: 0.1.17
       '@beltype/specimens':
-        specifier: 0.1.1
-        version: 0.1.1
+        specifier: 0.1.2
+        version: 0.1.2
       '@types/node':
         specifier: ^22.20.4
         version: 22.20.5
@@ -65,8 +65,12 @@ packages:
     resolution: {integrity: sha512-F/2kwZq4kd17TFMQCdl2El4k5QPnrghFwy8dJCUgVQLDr6Z0VkuZICslfnz2ZthMhBHqbaZFYIrSkG142V7PVw==}
     engines: {node: '>=22'}
 
-  '@beltype/specimens@0.1.1':
-    resolution: {integrity: sha512-IoHYvH5dG8kB/Vh82DvgadTAsrRsDJR/9+BGLdtunuqVlw9IWYFO7mZgR4R/YBzKo6HXX7O4H4gfvt+YVEQR+Q==}
+  '@beltype/common@0.1.3':
+    resolution: {integrity: sha512-m0Tm26racC3wP6AuZCTjOt8xrvKy/ACluHL2zhmK1cJwu02cJw/W/QJ0FkzZAGdTLuvCGk+P9hjKSwjIWnoQuw==}
+    engines: {node: '>=22'}
+
+  '@beltype/specimens@0.1.2':
+    resolution: {integrity: sha512-MQUCg42yYAViYmVtV5YtBm2GDYkjqwjl0V+A0QwoDTZ/x3R9cLJJalXmv8etFb+40Z9E+9c9s1SmpSfIRtVtJg==}
     engines: {node: '>=22'}
 
   '@esbuild/aix-ppc64@0.28.2':
@@ -1035,9 +1039,11 @@ snapshots:
 
   '@beltype/common@0.1.2': {}
 
-  '@beltype/specimens@0.1.1':
+  '@beltype/common@0.1.3': {}
+
+  '@beltype/specimens@0.1.2':
     dependencies:
-      '@beltype/common': 0.1.2
+      '@beltype/common': 0.1.3
 
   '@esbuild/aix-ppc64@0.28.2':
     optional: true

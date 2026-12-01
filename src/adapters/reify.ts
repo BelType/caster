@@ -22,6 +22,8 @@
  * @packageDocumentation
  */
 
+// Every element made from generated content carries this attribute, valued by its pseudo (`before`, `after`, `marker`; a quote mark is made inside a `before` or an `after`), so Cicero's `content()` and `string-set` leave it out of an element's text (ruled 2026-11-07). An attribute adds no layout (*preparation runs in no author preview, and must not change layout*, DESIGN.md S81).
+import { GENERATED_ATTRIBUTE } from '@beltype/common/data-beltype';
 import { CasterError } from '../errors.ts';
 import { stylesMention } from '../colour/colorHints.ts';
 import { paintsDecoration } from '../vectors/cssBoxes.ts';
@@ -87,14 +89,6 @@ export type Scope = { name: string, value: number, ownerDepth: number };
  * CSS Generated Content 3 §2.2: `open-quote` and `no-open-quote` raise the depth by one, `close-quote` and `no-close-quote` lower it, never below zero, and the mark is the pair the depth picks. Blink keeps the depth per style containment scope: a scope starts at the depth its parent scope stood at, and what it moves does not leave it (`StyleContainmentScope`). The walk passes the pseudos in document order, which is the order the depth is counted in.
  */
 export type QuoteState = { depths: Map<Element|null, number>, made: boolean };
-
-/**
- * The attribute every element made from generated content carries, valued by the pseudo it was made from (`before`, `after`, `marker`; a quote mark is made inside a `before` or an `after`), so a reader of an element's text, Cicero's `content()` and `string-set`, can leave it out (ruled 2026-11-07).
- *
- * @remarks
- * The name and its values are `GENERATED_ATTRIBUTE` and `GeneratedPseudo` in `@beltype/common/data-beltype`; the literal is spelled here until this package's common pin moves past 0.1.2, and is then replaced by the import. An attribute adds no layout (*preparation runs in no author preview, and must not change layout*, DESIGN.md S81).
- */
-export const GENERATED_ATTRIBUTE = 'data-beltype-generated';
 
 /** The attribute on a span whose text holds a quote mark, which a later reification has to know is there. */
 const QUOTE_ATTRIBUTE = 'data-caster-quote';
