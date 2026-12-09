@@ -37,7 +37,8 @@
     "bundle-vendor": "node scripts/bundle-vendor.js",
     "prepare": "pnpm run build",
     "identity": "node scripts/identity.ts",
-    "compliance": "node scripts/compliance.ts"
+    "compliance": "node scripts/compliance.ts",
+    "prerelease": "pnpm run build && pnpm run check && pnpm test"
   },
   "dependencies": {
     "@beltype/common": "0.1.3"
