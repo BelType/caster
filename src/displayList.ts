@@ -28,6 +28,8 @@
  *
  * VERSION 8, AMENDED WITHOUT A NEW NUMBER (*the PDF 1.7 family joins the list* and *a PDF 1.7 file reads the tag table backwards*, `codeberg.org/BelType/decisions`, 2026-11-18; S111). `info.pdf`, `'1.7'`, names the file's version where it is not 2.0; `info.conformance` gains `pdfua1` and `info.archival` gains `pdfa2b`, `pdfa2u` and `pdfa2a`, each only in a list with `info.pdf`; and `structure.roleMap` maps the custom types a 1.7 file writes to the 1.7 types nearest them. In a 1.7 list no element names a namespace or carries `refs`, a footnote is a `Note` with its own `id`, and the writers write the `%PDF-1.7` header, no catalog `/Version`, no `/Namespaces` and no `/NS`, the `/RoleMap`, a page and not a structure element as the first member of every destination, no Well-Tagged PDF declaration, and under a PDF/A-2 claim an XMP extension schema for `pdfuaid` and the dates beside the document information dictionary, which the file keeps. Every new member is optional and absent from every list of a PDF 2.0 file, so every list recorded before reads as it did and writes the same file; the number was kept. A writer that predates the amendment refuses a 1.7 list, since its reader denies a member it does not know.
  *
+ * VERSION 8, AMENDED AGAIN WITHOUT A NEW NUMBER (*an appended document is grafted by the writer from the list*, `codeberg.org/BelType/decisions`, 2026-12-16, and Egildo's ruling on the spec of the same day; caster#23). `resources.appended` lists the documents grafted after the last page, each a PDF in `blobs` with its URL and page count, and a structure element's `appended` names the entry it stands for: a `DocumentFragment`, a `Part` in a 1.7 list, a child of the root after every other, with no children in the list, whose kids the writer grafts. `info.pageCount` counts the grafted pages with the list's own, and an outline entry or a page-label run may name a grafted page. Both members are optional and absent from every list recorded before, so every such list reads as it did and writes the same file; the number was kept, as for *the PDF 1.7 family joins the list*. A writer that predates the amendment refuses a list that holds one, since its reader denies a member it does not know, and the TypeScript writer refuses one by name: forme grafts first.
+ *
  * @packageDocumentation
  */
 
@@ -89,7 +91,7 @@ export type ColourWriting = {
 
 /** What the items name by key, and the bytes behind them. */
 export type Resources = {
-  /** Bytes keyed by their SHA-256, in hex: font programs as the writer reads them, image files as fetched, the RGBA samples of a raster fallback or a colour cluster, a facsimile's PDF, the colour story's ICC profiles. The one place the list holds a typed array. The pool's order is not data, nor is any object's key order anywhere in the list. */
+  /** Bytes keyed by their SHA-256, in hex: font programs as the writer reads them, image files as fetched, the RGBA samples of a raster fallback or a colour cluster, a facsimile's PDF, an appended document's PDF, the colour story's ICC profiles. The one place the list holds a typed array. The pool's order is not data, nor is any object's key order anywhere in the list. */
   blobs: Record<string, Uint8Array>;
   /** Every font instance the text is set in, each carrying its key. The order is data: the writer embeds the instances in this order and names them `F0`, `F1`, … on every page, so a reader keeps the array as it is and never re-sorts it. */
   fonts: FontInstance[];
@@ -101,6 +103,18 @@ export type Resources = {
   rasters: Record<string, RasterSource>;
   /** Keyed by the cluster's index in the measurement. */
   emoji: Record<string, EmojiSource>;
+  /** The documents grafted after the last page, in document order. Absent where there is none. Version 8, amended 2026-12-16, optional. */
+  appended?: AppendedSource[];
+};
+
+/** One document grafted after the last page: its pages, structure tree and fields travel into the file whole (*an appended document is grafted by the writer from the list*). */
+export type AppendedSource = {
+  /** Key into `blobs`: the PDF as fetched. */
+  blob: string;
+  /** The URL the document named it by, absolute, for a refusal's sentence. */
+  url: string;
+  /** Its page count. Its pages follow the list's own and every earlier source's. */
+  pages: number;
 };
 
 /** Content written once into a form XObject. */
@@ -581,6 +595,8 @@ export type StructElement = {
   refs?: number[];
   /** `/K` in reading order. The order is data: the writer writes `/K` in it. */
   children: StructChild[];
+  /** The entry of `resources.appended` this element stands for, by index: the element is a `DocumentFragment` (a `Part` in a 1.7 list), a child of the root after every element that stands for none, has no children in the list, and the writer grafts the source's tree as its kids. Version 8, amended 2026-12-16, optional. */
+  appended?: number;
 };
 
 /**

@@ -87,13 +87,17 @@ const ANNOTATION_PRINT_FLAG = 4;
  * @remarks
  * The records (`WriterRecords`, `displayList.js`) are what a writer returns beside the file: the MCIDs it numbered, its pen adjustments and counters, what each font and image became, the vector rows and resource counts, the colour record. Everything else the report says of the file is a function of the list and these records, made by `recordsOf` (`displayList/records.js`), and what it says of the measurement and the walk is `print()`'s to join.
  *
- * @throws {CasterError} Every refusal of `validateList` (`displayList/validate.js`), first: a list of another version, a blob, font, width, image or element the list names and does not hold, marked content not closed, a tree that is not one, link orders with a gap; then what only writing finds: an image no filter reads (naming its element, *an SVG that arrives through an `<img>` is a drawing*, DESIGN.md S44); a colour cluster with no raster; print marks without colour options; two elements with one `/ID`; and every refusal of the modules it composes.
+ * @throws {CasterError} Every refusal of `validateList` (`displayList/validate.js`), first: a list of another version, a blob, font, width, image or element the list names and does not hold, marked content not closed, a tree that is not one, link orders with a gap; then an appended document, which this writer does not graft; then what only writing finds: an image no filter reads (naming its element, *an SVG that arrives through an `<img>` is a drawing*, DESIGN.md S44); a colour cluster with no raster; print marks without colour options; two elements with one `/ID`; and every refusal of the modules it composes.
  */
 export async function emitStructure(list: DisplayList): Promise<WriterResult> {
     const pdfDoc = await createDocument(list.info.pdf);
     const context = pdfDoc.context;
     // A list the writer could not write is refused before a byte is written, each refusal a sentence (`displayList/validate.js`).
     validateList(list);
+    // *An appended document is grafted by the writer from the list* (2026-12-16): forme grafts first, and this writer grafts nothing until it is ported.
+    const appended = list.resources.appended?.[0];
+    if (appended)
+        throw new CasterError(`caster: the display list appends ${appended.url}, and the TypeScript writer does not graft an appended document; print with writer: 'forme'`);
     // How the list asks to be written: the font profile and the colour story are the list's, and no option reaches a byte.
     const profile = list.writing.fontProfile;
     // The document-wide ToUnicode map with its ambiguity rule, from the list's glyph-to-text clusters: each CID maps to the string most of the document shows it for, and every other occurrence is wrapped in `/ActualText`.

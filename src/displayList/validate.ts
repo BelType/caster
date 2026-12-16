@@ -38,6 +38,7 @@ export function validateList(list: DisplayList): void {
   checkItems(list);
   checkLinks(list);
   checkTree(list);
+  checkAppended(list);
 }
 
 /**
@@ -87,6 +88,7 @@ function checkBlobs(list: DisplayList) {
     named(raster.jpeg, `raster ${key}'s photo JPEG`);
   }
   for (const [key, cluster] of Object.entries(emoji)) named(cluster.blob, `colour cluster ${key}`);
+  (list.resources.appended ?? []).forEach((source, n) => named(source.blob, `appended document ${n} (${source.url})`));
   if (list.writing.colour) {
     named(list.writing.colour.profiles.cmyk, 'the colour story\'s CMYK profile');
     named(list.writing.colour.profiles.srgb, 'the colour story\'s sRGB profile');
@@ -176,6 +178,10 @@ export function checkArchival(list: DisplayList): void {
   if (list.info.archival === undefined) return;
   const four = list.info.archival === 'pdfa4';
   const [claim, iso, member] = four ? ['PDF/A-4', 'ISO 19005-4', '`a-4`'] : ['PDF/A-2', 'ISO 19005-2', 'the PDF/A-2 member'];
+  // *An appended document is refused under an archival claim*: a form Caster copies as it is and does not read, its scripts among it.
+  const appended = list.resources.appended?.[0];
+  if (appended)
+    throw new CasterError(`caster: the display list appends ${appended.url}, another PDF, which Caster copies as it is and does not read, so it cannot stand behind it under ${claim}; print without ${member} in \`standard\``);
   const story = list.writing.colour;
   if (!story)
     throw new CasterError(`caster: the display list claims ${claim} and carries no colour story, so no output intent would say what its colours mean (${iso}, 6.2.4.3)`);
@@ -347,6 +353,55 @@ function checkTree(list: DisplayList) {
       const [page, item] = key.split(':').map(Number);
       throw new CasterError(`caster: the content start at item ${item} of page ${page + 1} is in no element's children`, { listItem: { page, item } });
     }
+  }
+}
+
+/**
+ * The documents grafted after the last page (*an appended document is grafted by the writer from the list*, 2026-12-16): each entry named by exactly one element and each such element naming an entry; that element a `DocumentFragment`, a `Part` in a 1.7 list, with no children, a child of the root after every element that stands for no entry, in the entries' order; `info.pageCount` the list's pages and every entry's together; an outline entry and a page-label run on a page below it. The two page checks hold for every list, since a list with no entry has `info.pageCount` equal to its pages.
+ *
+ * @throws {CasterError} The first thing about the grafted documents that is not so, named.
+ */
+function checkAppended(list: DisplayList) {
+  const sources = list.resources.appended ?? [];
+  const elements = list.structure.elements;
+  const fragment = list.info.pdf === '1.7' ? 'Part' : 'DocumentFragment';
+  const named: number[] = sources.map(() => -1);
+  elements.forEach((element, index) => {
+    if (element.appended === undefined) return;
+    const where = `structure element ${index} (${element.path})`;
+    const n = element.appended;
+    if (!Number.isInteger(n) || n < 0 || n >= sources.length)
+      throw new CasterError(`caster: ${where} stands for appended document ${String(n)}, and the display list appends ${sources.length}`);
+    if (named[n] !== -1)
+      throw new CasterError(`caster: ${where} stands for appended document ${n}, which structure element ${named[n]} stands for too; one element stands for each`);
+    named[n] = index;
+    if (element.type !== fragment)
+      throw new CasterError(`caster: ${where} stands for an appended document and is a ${element.type}; in a PDF ${list.info.pdf ?? '2.0'} file it is a ${fragment}`);
+    if (element.children.length > 0)
+      throw new CasterError(`caster: ${where} stands for an appended document and has children of its own; its kids are the source's, which the writer grafts`);
+  });
+  sources.forEach((source, n) => {
+    if (named[n] === -1)
+      throw new CasterError(`caster: appended document ${n} (${source.url}) is no structure element's; a grafted tree hangs from the element that stands for it`);
+    if (!Number.isInteger(source.pages) || source.pages < 1)
+      throw new CasterError(`caster: appended document ${n} (${source.url}) has ${String(source.pages)} pages; a PDF has one or more`);
+  });
+  if (sources.length > 0) {
+    const kids = elements[0].children;
+    const tail = kids.slice(kids.length - sources.length);
+    if (tail.some((child, at) => child !== named[at]))
+      throw new CasterError(`caster: the root's last ${sources.length} children are not the elements of the appended documents in their order (${named.join(', ')}); the grafted documents follow the body, in the order they are appended`);
+  }
+  const pageCount = list.pages.length + sources.reduce((sum, source) => sum + source.pages, 0);
+  if (list.info.pageCount !== pageCount)
+    throw new CasterError(`caster: info.pageCount is ${list.info.pageCount}, and the display list has ${list.pages.length} pages of its own${sources.length > 0 ? ` and appends ${pageCount - list.pages.length}` : ''}`);
+  for (const heading of list.outline) {
+    if (!Number.isInteger(heading.page) || heading.page < 0 || heading.page >= pageCount)
+      throw new CasterError(`caster: the bookmark ${JSON.stringify(heading.title)} is on page ${String(heading.page)}, and the file has ${pageCount} pages, counted from 0`);
+  }
+  for (const run of list.pageLabels) {
+    if (!Number.isInteger(run.page) || run.page < 0 || run.page >= pageCount)
+      throw new CasterError(`caster: a page-label run opens on page ${String(run.page)}, and the file has ${pageCount} pages, counted from 0`);
   }
 }
 
