@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <title>A document that ends in a form</title>
+  <link rel="stylesheet" href="roads.css">
+  <style>:root { --pdf-page-label: lower-roman; } object { display: block; break-before: page; width: 80mm; height: 56mm; --pdf-page-label: decimal start 1 "Allegato 1, p. "; }</style>
+</head>
+<body>
+  <h1>Relazione</h1>
+  <p>Il corpo del documento. Il modulo che segue è un altro PDF, aggiunto dopo il corpo con i suoi campi vivi.</p>
+  <object type="application/pdf" data="../appended/form.pdf" data-print="append"><img alt="Modulo di prova"></object>
+</body>
+</html>

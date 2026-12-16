@@ -8,6 +8,8 @@
  *
  * **`--list-out`** on `record` also writes, for every document, the display list without its blobs (`<name>.json`), each blob once under its SHA-256 in `blobs/`, and the report with what varies by run removed (`<name>.report.json`). Nothing the writer reads is recorded beside the list: the list is all it is handed. `check` compares the report snapshot as well as the bytes wherever one was recorded.
  *
+ * **`--only <names>`** on `record` prints the named documents alone and adds them to the recorded `corpus.json`, or replaces them there, each entry carrying under `recorded` the commits it was printed at; the other entries and the corpus's own commits are kept. A document joins the corpus this way without the rest being re-recorded.
+ *
  * **`replay`** runs in node with no browser: it reads each saved list, checks every blob against its hash, holds it to `validateList`, hands it to `emitStructure` with nothing beside it, and compares the bytes with the recorded file. What differs or throws is a writer that is no longer a function of the list; nothing here fixes it.
  *
  * **`--writer forme`** prints with the Rust writer (Caster's `writer` flag). `replay --writer forme --out <dir>` writes every saved list with the vendored module in node, each twice, into `<dir>`: the files and records `compare` reads, and a `corpus.json` naming them by their SHA-256. `check <dir> --writer forme` then prints the corpus in the page with forme and holds each file to those bytes, so the page and node agree. Under forme no document refuses in the writer, and no file is held to `beltype print`'s, which prints with the default; `record` stays the oracle's.
@@ -84,7 +86,8 @@ const CORPUS: Doc[] = [
   { name: 'downsample', file: path.join(FIXTURES, 'roads', 'downsample.html'), root: FIXTURES, why: 'a synthetic JPEG of 4 000 by 3 000 pixels in a box three inches wide, and a synthetic PNG of 2 400 by 1 600 placed twice, in a box 40 mm wide and in one 80 mm wide, all far above 450 ppi: the image pass reduces each to 300 ppi before the list, the PNG for its largest box (the smallest resolution over its uses), and the photo rule decides what the reduced pixels become' },
   { name: 'canvas', file: path.join(FIXTURES, 'roads', 'canvas.html'), root: FIXTURES, why: 'a `<canvas>` figure painted by a script (a gradient, a circle, a square, three lines) with an `aria-label`: the image pass reads its pixels off the element as eight-bit RGBA, past the photo rule, and the list holds them as an image; the figure\'s /Alt is the label' },
   { name: 'convert-text', file: path.join(FIXTURES, 'roads', 'convert-text.html'), root: FIXTURES, options: { convertRgb: 'wasm', profile: CMYK_PROFILE }, why: 'a page of coloured text under `convertRgb: \'wasm\'`: black, blue, red (twice), green and grey runs are converted by the vendored lcms-wasm before the list and reach it as CMYK inks, written `k`; a run with a declared ink, a tinted ground and a border are not converted' },
-  { name: 'convert-images', file: path.join(FIXTURES, 'roads', 'convert-images.html'), root: FIXTURES, options: { convertImages: 'cmyk', profile: CMYK_PROFILE }, why: 'images under `convertImages: \'cmyk\'`: a JPEG and a PNG far above 450 ppi (reduced, then converted), an 8-bit and a 16-bit PNG with alpha, a grey PNG, a palette PNG with `tRNS` (expanded) and a JPEG with an ICC profile are converted by the vendored lcms-wasm in the image pass and reach the list as `DeviceCMYK` samples (version 7); a CMYK JPEG is left alone' }
+  { name: 'convert-images', file: path.join(FIXTURES, 'roads', 'convert-images.html'), root: FIXTURES, options: { convertImages: 'cmyk', profile: CMYK_PROFILE }, why: 'images under `convertImages: \'cmyk\'`: a JPEG and a PNG far above 450 ppi (reduced, then converted), an 8-bit and a 16-bit PNG with alpha, a grey PNG, a palette PNG with `tRNS` (expanded) and a JPEG with an ICC profile are converted by the vendored lcms-wasm in the image pass and reach the list as `DeviceCMYK` samples (version 7); a CMYK JPEG is left alone' },
+  { name: 'appended', file: path.join(FIXTURES, 'roads', 'appended.html'), root: FIXTURES, why: 'a document that ends in another PDF, a tagged form with live fields (`data-print="append"`), set aside from the strip and carried by the list for the writer to graft; the oracle refuses it by name, forme writes it', refuses: true }
 ];
 
 // ---- small helpers ---------------------------------------------------------------------------------------------------
@@ -312,13 +315,13 @@ function heads(): { caster: string; cicero: string } {
 // ---- the verbs -------------------------------------------------------------------------------------------------------
 
 /** One recorded document, as `corpus.json` lists it: a file's hash and size, or, for a document that `refuses`, the writer's refusal. */
-type Entry = { name: string; why: string; sha256?: string; bytes?: number; refused?: string; options?: Record<string, unknown>; cli?: 'same' | string; list?: { bytes: number; blobs: string[] } };
+type Entry = { name: string; why: string; sha256?: string; bytes?: number; refused?: string; options?: Record<string, unknown>; cli?: 'same' | string; list?: { bytes: number; blobs: string[] }; recorded?: { caster: string; cicero: string } };
 
-async function record(dir: string, listOut: string | null) {
+async function record(dir: string, listOut: string | null, only: Set<string> | null) {
   fs.mkdirSync(dir, { recursive: true });
   const entries: Entry[] = [];
   const started = Date.now();
-  await printCorpus(CORPUS, (doc, printed) => {
+  await printCorpus(only ? CORPUS.filter((doc) => only.has(doc.name)) : CORPUS, (doc, printed) => {
     const file = printed.refused === undefined ? fixedDated(printed.bytes) : null;
     if (file) fs.writeFileSync(path.join(dir, `${doc.name}.pdf`), file);
     const entry: Entry = { name: doc.name, why: doc.why, ...(file ? { sha256: sha256(file), bytes: file.length } : { refused: printed.refused }), ...(doc.options ? { options: doc.options } : {}) };
@@ -336,7 +339,11 @@ async function record(dir: string, listOut: string | null) {
     entries.push(entry);
     console.log(`${doc.name.padEnd(18)} ${file ? `${String(file.length).padStart(9)} bytes` : '  refused'}  ${seconds(printed.ms)}${entry.cli ? `  cli: ${entry.cli}` : ''}${entry.list ? `  list ${entry.list.bytes} bytes, ${entry.list.blobs.length} blobs` : ''}`);
   });
-  fs.writeFileSync(path.join(dir, 'corpus.json'), `${JSON.stringify({ ...heads(), documents: entries }, null, 1)}\n`);
+  // `--only`: the named documents join the recorded corpus, each carrying the heads it was printed at; the others and the corpus's heads are kept.
+  const was: { caster?: string; cicero?: string; documents: Entry[] } | null = only ? JSON.parse(fs.readFileSync(path.join(dir, 'corpus.json'), 'utf8')) : null;
+  const documents = was ? CORPUS.map((doc) => entries.find((e) => e.name === doc.name) ?? was.documents.find((e) => e.name === doc.name)).filter((e) => e !== undefined) : entries;
+  if (was) for (const entry of entries) entry.recorded = heads();
+  fs.writeFileSync(path.join(dir, 'corpus.json'), `${JSON.stringify(was ? { caster: was.caster, cicero: was.cicero, documents } : { ...heads(), documents }, null, 1)}\n`);
   console.log(`recorded ${entries.length} documents into ${dir} in ${seconds(Date.now() - started)}`);
   return 0;
 }
@@ -591,6 +598,7 @@ if (writerArg !== null && writerArg !== 'forme' && writerArg !== 'pdf-lib') { co
 const writer = (writerArg ?? 'pdf-lib') as 'pdf-lib' | 'forme';
 WRITER = writer;
 const outArg = take(rest, '--out');
+const onlyArg = take(rest, '--only');
 const args = rest;
 const flag = args.indexOf('--list-out');
 const flagValue = flag >= 0 && args[flag + 1] && !args[flag + 1].startsWith('--') ? args[flag + 1] : null;
@@ -598,10 +606,11 @@ const listOut = flag >= 0 ? path.resolve(flagValue ?? LISTS) : null;
 const [verb, dirArg] = args.filter((_, i) => flag < 0 || (i !== flag && !(flagValue && i === flag + 1)));
 const dir = path.resolve(dirArg ?? LISTS);
 if (verb !== 'record' && verb !== 'check' && verb !== 'replay') {
-  console.error('usage: npm run identity -- record [dir] [--list-out [dir]]\n       npm run identity -- check [dir] [--writer forme]\n       npm run identity -- replay [dir] [--without <stub>]\n       npm run identity -- replay [dir] --writer forme --out <dir>\n       npm run identity -- compare <dir> [--only text,tags,images]\n       npm run identity -- browser <dir> [--out <dir>]\n(dir defaults to fixtures/lists)');
+  console.error('usage: npm run identity -- record [dir] [--list-out [dir]] [--only <names>]\n       npm run identity -- check [dir] [--writer forme]\n       npm run identity -- replay [dir] [--without <stub>]\n       npm run identity -- replay [dir] --writer forme --out <dir>\n       npm run identity -- compare <dir> [--only text,tags,images]\n       npm run identity -- browser <dir> [--out <dir>]\n(dir defaults to fixtures/lists)');
   process.exit(2);
 }
 if (outArg !== null && (verb !== 'replay' || writer !== 'forme')) { console.error('identity: --out is replay --writer forme\'s'); process.exit(2); }
 if (writer === 'forme' && verb === 'replay' && outArg === null) { console.error('identity: replay --writer forme needs --out <dir>'); process.exit(2); }
 if (writer === 'forme' && verb === 'record') { console.error('identity: record is the oracle\'s until the flip; write forme\'s files with replay --writer forme --out <dir>'); process.exit(2); }
-process.exit(await (verb === 'record' ? record(dir, listOut) : verb === 'check' ? check(dir) : replay(dir, without, outArg === null ? null : path.resolve(outArg))));
+if (onlyArg !== null && verb !== 'record') { console.error('identity: --only is record\'s (and compare\'s, which takes families)'); process.exit(2); }
+process.exit(await (verb === 'record' ? record(dir, listOut, onlyArg === null ? null : new Set(onlyArg.split(',').filter(Boolean))) : verb === 'check' ? check(dir) : replay(dir, without, outArg === null ? null : path.resolve(outArg))));

@@ -7,6 +7,8 @@
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
+import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -18,7 +20,7 @@ import { validateList } from '../src/displayList/validate.ts';
 import { emitStructure } from '../src/emit/structureEmit.ts';
 import { CasterError } from '../src/errors.ts';
 
-import { PDFDocument, PDFDict, PDFName, PDFString, StandardFonts, degrees } from 'pdf-lib';
+import { PDFDocument, PDFDict, PDFName, PDFString, PDFHexString, PDFArray, StandardFonts, degrees } from 'pdf-lib';
 import { loadAppended } from '../src/images/appended.ts';
 import { clashes } from '../src/displayList/build.ts';
 
@@ -187,7 +189,7 @@ export async function emitStructure(list, ...rest) { globalThis.__list = list; r
 const OBJECT = (style = '') => `<object type="application/pdf" data="/form.pdf" data-print="append"${style ? ` style="${style}"` : ''}><img alt="Modulo di prova"></object>`;
 
 /** Each page's HTML, as one host strip's pages, printed or set aside in the page. */
-async function inPage(pages: string[], run: 'print' | 'setAside', { standard = 'ua-2', rootLabel = '', parked = '', form = FORM as Uint8Array } = {}): Promise<{ error?: string; element?: string; list?: any; same?: boolean; aside?: string[]; kept?: number; warnings?: string[] }> {
+async function inPage(pages: string[], run: 'print' | 'setAside', { standard = 'ua-2', rootLabel = '', parked = '', form = FORM as Uint8Array, writer = 'pdf-lib' } = {}): Promise<{ error?: string; element?: string; list?: any; same?: boolean; aside?: string[]; kept?: number; warnings?: string[]; bytes?: Uint8Array; appended?: any[] }> {
   const html = `<!doctype html><html lang="it"><head><meta charset="utf-8">
 <script type="importmap">${JSON.stringify({ imports: { ...Object.fromEntries(['errors', 'data-beltype', 'flags', 'mime'].map((m) => [`@beltype/common/${m}`, `/common/${m}.js`])), '/src/emit/structureEmit.js': '/capture-emit.js' } })}</script>
 <style>@font-face { font-family: "Crimson Pro"; src: url("/fonts/CrimsonPro-Variable.ttf"); font-weight: 200 900; }
@@ -210,7 +212,7 @@ ${rootLabel ? `:root { --pdf-page-label: ${rootLabel}; }` : ''}</style></head>
     const page = await browser.newPage();
     await page.goto(`http://127.0.0.1:${(server.address() as { port: number }).port}/`);
     await page.evaluate(() => document.fonts.ready);
-    return await page.evaluate(async ({ run, standard }) => {
+    const seen = await page.evaluate(async ({ run, standard, writer }) => {
       const load = (p: string) => import(p);
       const caster = await load('/src/index.js');
       const { setAside } = await load('/src/images/appended.js');
@@ -234,13 +236,17 @@ ${rootLabel ? `:root { --pdf-page-label: ${rootLabel}; }` : ''}</style></head>
           const cut = setAside(host, (e: Element) => domPathOf(e, document.body));
           return { same: cut.strip === host, aside: cut.aside.map((o: any) => `${o.url} ${o.alt} ${o.label}`), kept: cut.strip.pages.length };
         }
-        const out = await caster.print({ document, created: '2026-12-16T10:20:30.456Z', strip: host }, { standard });
-        return { warnings: out.report.warnings };
+        const out = await caster.print({ document, created: '2026-12-16T10:20:30.456Z', strip: host }, { standard, writer });
+        let latin1 = '';
+        for (const byte of out.bytes as Uint8Array) latin1 += String.fromCharCode(byte);
+        return { warnings: out.report.warnings, appended: out.report.appended, base64: btoa(latin1) };
       } catch (e: any) {
         const list = (globalThis as any).__list;
         return { error: String(e.message), element: e.element, ...(list ? { list: JSON.parse(JSON.stringify({ ...list, resources: { ...list.resources, blobs: Object.keys(list.resources.blobs) } })) } : {}) };
       }
-    }, { run, standard });
+    }, { run, standard, writer });
+    const { base64, ...rest } = seen as typeof seen & { base64?: string };
+    return base64 === undefined ? rest : { ...rest, bytes: new Uint8Array(Buffer.from(base64, 'base64')) };
   } finally {
     await browser.close();
     server.close();
@@ -288,4 +294,76 @@ test('an appended object is refused by name where it shares a page, is followed 
   await refused([OBJECT()], /^caster: the appended document at \S+ is on the first page, so the document has no body/);
   await refused(['<p>Uno.</p>', OBJECT()], /^caster: the appended document at \S+ is another PDF, which Caster copies as it is and does not read, so it cannot stand behind it under a-4/, { standard: 'ua-2,a-4' });
   await refused(['<p>Uno.</p>', OBJECT('--pdf-page-label: decimal')], /^caster: the appended document at \S+ declares the page label "decimal", and the document declares none on its root/);
+});
+
+// --- end to end under forme: the file itself (SC-001, SC-002, SC-005; the bookmark and the label; the 1.7 road) ---
+
+/** Every terminal field by full name, with its `/V` as the file writes it. */
+async function values(bytes: Uint8Array): Promise<Record<string, string>> {
+  const doc = await PDFDocument.load(bytes, { updateMetadata: false });
+  return Object.fromEntries(doc.getForm().getFields().map((f) => [f.getName(), String(f.acroField.dict.lookup(PDFName.of('V')) ?? '')]));
+}
+
+/** qpdf's and veraPDF's verdicts on a file, each null where the tool is not on the path. */
+function verdicts(bytes: Uint8Array, flavour: 'ua1' | 'ua2'): { qpdf: string | null; failed: string[] | null } {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'caster-appended-')), 'appended.pdf');
+  fs.writeFileSync(file, bytes);
+  const qpdf = spawnSync('qpdf', ['--check', file], { encoding: 'utf8' });
+  const vera = spawnSync('verapdf', ['--flavour', flavour, '--format', 'json', file], { encoding: 'utf8', maxBuffer: 1 << 28 });
+  return {
+    qpdf: qpdf.error ? null : `${qpdf.status} ${qpdf.stderr.trim()}`.trim(),
+    failed: vera.error || !vera.stdout ? null : JSON.parse(vera.stdout).report.jobs.flatMap((job: any) => job.validationResult.flatMap((result: any) => result.details.ruleSummaries.map((rule: any) => `${rule.clause} t${rule.testNumber} (${rule.failedChecks})`)))
+  };
+}
+
+/** The body, two pages, and the form after it under the author's label. */
+const BODY = ['<h1>Relazione</h1><p>Il corpo del documento.</p>', '<p>La seconda pagina.</p>', OBJECT("--pdf-page-label: decimal start 1 'Allegato 1, p. '")];
+
+/** Print the body with `form` appended through forme, and hold the file to the source: its pages, every field's value, qpdf and veraPDF where they are on the path. */
+async function grafted(t: { diagnostic: (message: string) => void }, form: Uint8Array, standard = 'ua-2') {
+  const seen = await inPage(BODY, 'print', { form, writer: 'forme', standard, rootLabel: 'lower-roman' });
+  assert.equal(seen.error, undefined, seen.error);
+  const bytes = seen.bytes!;
+  const doc = await PDFDocument.load(bytes, { updateMetadata: false });
+  const source = await PDFDocument.load(form, { updateMetadata: false });
+  assert.equal(doc.getPageCount(), 2 + source.getPageCount());
+  assert.deepEqual(await values(bytes), await values(form), 'every field, with the value the source has (SC-002)');
+  const checked = verdicts(bytes, standard === 'ua-1' ? 'ua1' : 'ua2');
+  if (checked.qpdf === null) t.diagnostic('qpdf is not on the path');
+  if (checked.failed === null) t.diagnostic('verapdf is not on the path');
+  return { seen, bytes, doc, checked };
+}
+
+test('printed through forme, the form is grafted after the body: its page, its fields with their values, its bookmark and its label; qpdf and veraPDF ua2 pass; two prints are the same bytes', async (t) => {
+  const { seen, bytes, doc, checked } = await grafted(t, FORM);
+  if (checked.qpdf !== null) assert.equal(checked.qpdf, '0', 'qpdf --check (SC-001)');
+  if (checked.failed !== null) assert.deepEqual(checked.failed, [], 'veraPDF ua2 (SC-001)');
+  const again = await inPage(BODY, 'print', { form: FORM, writer: 'forme', rootLabel: 'lower-roman' });
+  assert.ok(Buffer.from(again.bytes!).equals(Buffer.from(bytes)), 'two prints with one created, one file (SC-005)');
+  const last = doc.catalog.lookup(PDFName.of('Outlines'), PDFDict).lookup(PDFName.of('Last'), PDFDict);
+  assert.equal(last.lookup(PDFName.of('Title'), PDFString, PDFHexString).decodeText(), 'Modulo di prova');
+  // In a 2.0 file a bookmark names its structure element, as every heading's does: here the fragment.
+  assert.equal(String(last.lookup(PDFName.of('Dest'), PDFArray).lookup(0, PDFDict).get(PDFName.of('S'))), '/DocumentFragment', 'the bookmark opens the fragment');
+  const nums = doc.catalog.lookup(PDFName.of('PageLabels'), PDFDict).lookup(PDFName.of('Nums'), PDFArray).asArray();
+  const runs = [];
+  for (let i = 0; i < nums.length; i += 2) {
+    const label = doc.context.lookup(nums[i + 1], PDFDict);
+    runs.push(`${nums[i]} ${label.get(PDFName.of('S'))} ${label.lookupMaybe(PDFName.of('P'), PDFString, PDFHexString)?.decodeText() ?? ''}`.trim());
+  }
+  assert.deepEqual(runs, ['0 /r', '2 /D Allegato 1, p.']);
+  assert.deepEqual(seen.appended!.map(({ url, ...rest }) => ({ ...rest, url: new URL(url).pathname })), [{ url: '/form.pdf', domPath: seen.appended![0].domPath, pages: 1, fields: 4, tuRepairs: 1, warnings: [] }]);
+});
+
+test('the PDF 1.7 road under ua-1: the form grafted under a Part, veraPDF ua1 reported, not asserted', async (t) => {
+  const { checked } = await grafted(t, FORM, 'ua-1');
+  if (checked.qpdf !== null) assert.equal(checked.qpdf, '0', 'qpdf --check');
+  if (checked.failed !== null) t.diagnostic(`veraPDF ua1: ${checked.failed.length ? checked.failed.join(', ') : 'PASS'}`);
+});
+
+test('the F24, under CASTER_F24: its 279 fields with their values, qpdf and veraPDF ua2', { skip: process.env.CASTER_F24 ? false : 'CASTER_F24 names no filled F24' }, async (t) => {
+  const f24 = new Uint8Array(fs.readFileSync(process.env.CASTER_F24!));
+  const { bytes, checked } = await grafted(t, f24);
+  assert.equal(Object.keys(await values(bytes)).length, 279);
+  if (checked.qpdf !== null) assert.equal(checked.qpdf, '0', 'qpdf --check (SC-001)');
+  if (checked.failed !== null) assert.deepEqual(checked.failed, [], 'veraPDF ua2 (SC-001)');
 });
