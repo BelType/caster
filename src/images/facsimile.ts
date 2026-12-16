@@ -14,7 +14,7 @@
 import { capability } from '../capabilities.ts';
 import { CasterError } from '../errors.ts';
 
-import type { PDFDocument, PDFPage } from 'pdf-lib';
+import type { PDFContext, PDFDocument, PDFPage } from 'pdf-lib';
 import type { Gateway } from '../host/gateway.ts';
 import type { EmbeddedImage, ImageContext } from './imageEmbed.ts';
 
@@ -52,13 +52,14 @@ export async function loadFacsimiles(images: import('../walk/structure.ts').Walk
     if (!opened) {
       const fetched = await gateway.getBytes(url);
       if (fetched.mimeType !== 'application/pdf') throw new CasterError(`caster: the facsimile at ${request.domPath} names ${url}, which is not a PDF (the bytes are ${fetched.mimeType})`, { element: request.domPath });
-      const { PDFDocument, EncryptedPDFError } = capability('pdf');
+      const { PDFDocument } = capability('pdf');
       try {
-        opened = { bytes: fetched.bytes, source: await PDFDocument.load(fetched.bytes, { updateMetadata: false }) };
+        // Opened past its encryption and asked: the vendored pdf-lib's `EncryptedPDFError` is an ES5 subclass of `Error`, which `instanceof` does not see, so this refusal had never fired (found 2026-12-16).
+        opened = { bytes: fetched.bytes, source: await PDFDocument.load(fetched.bytes, { updateMetadata: false, ignoreEncryption: true }) };
       } catch (error) {
-        if (error instanceof EncryptedPDFError) throw new CasterError(`caster: the facsimile at ${request.domPath} names ${url}, which is encrypted; an encrypted file cannot be carried into a PDF/UA-2 file, and the printer asks for no password. Ship the page from an unencrypted copy`, { element: request.domPath });
         throw new CasterError(`caster: the facsimile at ${request.domPath} names ${url}, which cannot be read as a PDF: ${error instanceof Error ? error.message : String(error)}`, { element: request.domPath });
       }
+      if (opened.source.isEncrypted) throw new CasterError(`caster: the facsimile at ${request.domPath} names ${url}, which is encrypted; an encrypted file cannot be carried into a PDF/UA-2 file, and the printer asks for no password. Ship the page from an unencrypted copy`, { element: request.domPath });
       sources.set(url, opened);
     }
     const count = opened.source.getPageCount();
@@ -126,10 +127,17 @@ export async function reopenFacsimile(bytes: Uint8Array, facsimile: { url: strin
  * @returns The font's `/BaseFont` (its resource name where it has none), or null when every font is embedded.
  */
 function firstUnembeddedFont(page: PDFPage): string|null {
+  return firstUnembeddedIn(page.node.context, page.node.normalizedEntries().Resources);
+}
+
+/**
+ * {@link firstUnembeddedFont} over a resource dictionary: its fonts, its forms' resources and theirs, each dictionary once across the calls that share `seen` (an appended document's pages and widget appearances, `images/appended.js`).
+ *
+ * @returns The font's `/BaseFont` (its resource name where it has none), or null when every font is embedded.
+ */
+export function firstUnembeddedIn(context: PDFContext, resources: unknown, seen: Set<object> = new Set<any>()): string|null {
   const { PDFDict, PDFArray, PDFName, PDFStream } = capability('pdf');
-  const context = page.node.context;
   const key = ( name: string) => PDFName.of(name);
-  const seen: Set<object> = new Set<any>();
   const search = (resources: unknown): string|null => {
     if (!(resources instanceof PDFDict) || seen.has(resources)) return null;
     seen.add(resources);
@@ -159,7 +167,7 @@ function firstUnembeddedFont(page: PDFPage): string|null {
     }
     return null;
   };
-  return search(page.node.normalizedEntries().Resources);
+  return search(resources);
 }
 
 /**

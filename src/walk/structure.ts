@@ -21,6 +21,7 @@
  *
  * @packageDocumentation
  */
+import { isAppended } from '../images/appended.ts';
 import { backgroundUrlOf, currentSourceOf } from '../host/gateway.ts';
 import { readHint } from '../colour/colorHints.ts';
 import { paintsDecoration } from '../vectors/cssBoxes.ts';
@@ -157,6 +158,8 @@ export type WalkOptions = {
   guessCosts?: string;
   /** Which page element an element belongs to, as an index. E11 (`tables.md`) only, and only for naming: a `/ID` has to be unique in the document and `th-<page>-<n>` is a name a human reading the file can place. With no answer every table is on page 1 and the counter alone keeps the ids apart, which is what a fixture with no page elements gets. */
   pageIndexOf?: (element: Element) => number;
+  /** The page elements `images/appended.js`'s `setAside` dropped, which hold only appended documents: the walk does not enter them where they are the container's children (Paged.js, a host's strip). Absent, every child is walked. */
+  setAside?: ReadonlySet<Element>;
 };
 import type { ShapeMarker } from '../vectors/listMarkers.ts';
 
@@ -364,7 +367,7 @@ const INLINE_VOID = new Set(['IMG', 'BR', 'CANVAS', 'PICTURE', 'SVG', 'svg', 'SO
  * The original's fragment is read exactly as the presenter reads it (`engine-cicero/seam/facsimile.js`'s `locate`: RFC 8118's `page=` among the fragment's parameters, anything that is not a positive integer meaning page 1), so the two forms name one page by one key. Under Paged.js only the original exists, shown by the browser's own viewer, and it prints as the same vector figure.
  */
 function facsimileOf(element: Element): { form: string; source: string; page: string; alt: string; }|null {
-    if (element.tagName !== 'OBJECT') return null;
+    if (element.tagName !== 'OBJECT' || isAppended(element)) return null;
     if (element.getAttribute('is') === 'beltype-facsimile') {
         return { form: '<object is="beltype-facsimile">', source: element.getAttribute('data-src') ?? '', page: element.getAttribute('data-page') ?? '1', alt: (element.getAttribute('aria-label') ?? '').trim() };
     }
@@ -385,7 +388,7 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
     const containerRect = container.getBoundingClientRect();
     const pageIndexOf = options.pageIndexOf ?? (() => 0);
     /** What the walk starts from: the container's children, originals included — the tree is read from the element the author wrote (I6), and the fragments take their ink from the pages they are on. */
-    const roots = [...container.children];
+    const roots = [...container.children].filter((child) => !options.setAside?.has(child));
     /** Every element matching `selector` under the roots, in root order. */
     const under = (selector: string): HTMLElement[] => roots.flatMap((root) => [...(root.matches(selector) ? [root] : []), ...root.querySelectorAll(selector)]).map((el) => (el as HTMLElement));
     const tables: WalkTable[] = [];
@@ -1170,6 +1173,8 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
             throw new UnknownElementError(`caster: <${tag.toLowerCase()}> at ${domPathOf(element, container)} is a custom element, and the printer has no tag for it; a custom element inside a printed document has to resolve to real markup before the print, or be declared decorative with aria-hidden="true"`, { element: domPathOf(element, container), tag: tag.toLowerCase() });
         }
         // A page of another PDF (`images/facsimile.js`, DESIGN.md S80), in either of its two forms ({@link facsimileOf}): the author's `<object type="application/pdf">` — the ORIGINAL, which under Cicero is parked and owns the structure, as an `<img>` original does — and the copy Cicero's presenter writes for every page that shows it, `<object is="beltype-facsimile" data-src data-page role="img" aria-label>`, whose `<canvas>` the preview drew. Neither is descended into: the original's fallback `<img>` is not a second picture and the copy's canvas is not an image the printer sees — the printer embeds the page itself as vectors. The element is a Figure whose /Alt is the fallback's `alt` (the copy carries it as `aria-label`); one with none is refused, as a canvas's is. Both forms name the page by the same key (`facsimile:<url>#<page>`), so the copy's record, pushed by `continueAs`, and the original's are one picture. It is asked before the declared role, since the copy carries `role="img"` for the preview and the role's generic Figure would walk into its canvas.
+        // An appended document (`images/appended.js`) is no part of the body's tree: the writer grafts its own as a DocumentFragment, and its fallback is not walked. Defensive: `setAside` drops the pages that show one, so its original is on no page and has no walked copy, and the walk's end would drop its record anyway (measured 2026-12-16, no test tells the two apart); this keeps a Figure out of the tree before the pruning does.
+        if (isAppended(element)) return;
         if (facsimileOf(element)) {
             facsimileFigure(element, parent, element);
             return;
