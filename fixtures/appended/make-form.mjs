@@ -1,5 +1,5 @@
 // The appended-document fixture (caster#23, `specs/001-appended-document/`): a small filled form written with pdf-lib, nothing third-party in it. Run: node make-form.mjs (from anywhere; writes beside itself, reproducibly — no dates).
-//   form.pdf  one tagged A5 page: a Document over an H1, a P and four Form elements, each owning its widget through an /OBJR; a flat ParentTree; /Lang it; /MarkInfo /Marked true. Four fields, filled: a text field, a comb text field of 5, a checkbox (on), an unsigned signature field. Every font Liberation Sans (OFL, from pdfjs-dist/standard_fonts), EMBEDDED whole, the values' appearances drawn in it.
+//   form.pdf  one tagged A5 page: a Document over an H1, a P and four Form elements, each owning its widget through an /OBJR; a flat ParentTree; /Lang it; /MarkInfo /Marked true. Four fields, filled: a text field, a comb text field of 5, a checkbox (on), an unsigned signature field; the first described by its /TU alone, the others' widgets by a /Contents. Every font Liberation Sans (OFL, from pdfjs-dist/standard_fonts), EMBEDDED whole, the values' appearances drawn in it.
 // The refusals' variants are made from it by the tests, one change each (test/appended.test.ts); encryption reuses ../facsimile/encrypted.pdf.
 import { PDFDocument, PDFName, PDFOperator, PDFString, rgb } from 'pdf-lib';
 import * as fontkit from 'fontkit';
@@ -61,6 +61,8 @@ const h1 = ctx.register(ctx.obj({ Type: 'StructElem', S: 'H1', P: docElement, Pg
 const p = ctx.register(ctx.obj({ Type: 'StructElem', S: 'P', P: docElement, Pg: pageRef, K: 1 }));
 const forms = widgets.map((widget, n) => {
   ctx.lookup(widget).set(PDFName.of('StructParent'), ctx.obj(n + 1));
+  // Every widget a description (PDF/UA-2 8.10.2.3): the name's from its field's /TU, which the writer copies; the others' a /Contents of their own.
+  if (n > 0) ctx.lookup(widget).set(PDFName.of('Contents'), PDFString.of(['CAP', 'Consenso al trattamento', 'Firma'][n - 1]));
   return ctx.register(ctx.obj({ Type: 'StructElem', S: 'Form', P: docElement, Pg: pageRef, K: { Type: 'OBJR', Obj: widget, Pg: pageRef } }));
 });
 ctx.assign(docElement, ctx.obj({ Type: 'StructElem', S: 'Document', P: root, K: [h1, p, ...forms] }));

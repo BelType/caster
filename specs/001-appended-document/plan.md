@@ -116,6 +116,6 @@ Nothing in this round. The presenter is assumed to show the appended object as a
 ## Risks, named
 
 - **`hayro-write` grows further from upstream.** The graft is a second entry beside `extract`, sharing its context; `NOTICE` lists every change.
-- **The module's budget.** About 69 kB of headroom; the graft is measured when built, and exceeding the budget is laid before Egildo, not raised quietly.
+- **The module's budget.** About 69 kB of headroom; the graft is measured when built, and exceeding the budget is laid before Egildo, not raised quietly. Measured 2026-12-16: 1 687 882 bytes, 87 882 over; laid before Egildo, who raised the budget to 1 750 000 the same day (*the Rust writer is built for speed*, amended).
 - **A source stream under a filter forme cannot decode.** Copied raw, a stream is never decoded, so only what the graft must read (the `ParentTree`, the tree's dictionaries, `/AcroForm`) has to be readable; an object stream (`/ObjStm`) under such a filter is refused by name.
 - **Cicero's presenter and `data-print`.** Assumed, checked by test 4's run through Cicero.
