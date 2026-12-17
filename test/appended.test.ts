@@ -22,7 +22,7 @@ import { CasterError } from '../src/errors.ts';
 
 import { PDFDocument, PDFDict, PDFName, PDFString, PDFHexString, PDFArray, StandardFonts, degrees } from 'pdf-lib';
 import { loadAppended } from '../src/images/appended.ts';
-import { clashes } from '../src/displayList/build.ts';
+import { between, clashes } from '../src/displayList/build.ts';
 
 import type { PDFRawStream } from 'pdf-lib';
 import type { DisplayList, StructElement } from '../src/displayList.ts';
@@ -128,8 +128,8 @@ const widgetOf = (doc: PDFDocument, field: string) => doc.getForm().getField(fie
 
 test('the form loads: its pages, the top of its first page, its fields by full name, the one /TU to copy into /Contents', async () => {
   const [loaded] = await loadAppended([object()], serving(FORM), true);
-  assert.deepEqual({ pages: loaded.pages, topPt: loaded.topPt, fields: loaded.fields, tuRepairs: loaded.tuRepairs, warnings: loaded.warnings, bytes: loaded.bytes === FORM },
-    { pages: 1, topPt: 595, fields: ['contribuente.nome', 'contribuente.cap', 'consenso', 'firma'], tuRepairs: 1, warnings: [], bytes: true });
+  assert.deepEqual({ pages: loaded.pages, topPt: loaded.topPt, fields: loaded.fields, tuRepairs: loaded.tuRepairs, sigRepairs: loaded.sigRepairs, classMap: loaded.classMap, dests: loaded.dests, warnings: loaded.warnings, bytes: loaded.bytes === FORM },
+    { pages: 1, topPt: 595, fields: ['contribuente.nome', 'contribuente.cap', 'consenso', 'firma'], tuRepairs: 1, sigRepairs: 0, classMap: [], dests: [], warnings: [], bytes: true });
 });
 
 test('loadAppended refuses, by name, every source the spec refuses, each seen with only its own change', async () => {
@@ -176,6 +176,17 @@ test('the source\'s RoleMap and IDTree may not clash with the document\'s tree',
   clashes({ ...source, ids: ['form-1'] }, elements, undefined);
 });
 
+test('two appended documents may not share a name in their RoleMap, IDTree, ClassMap or destinations, but may map one type to the same type (amended 2026-12-17)', () => {
+  const source = (n: number, names: Partial<LoadedAppended> = {}) => ({ domPath: `div[0]/object[${n}]`, roleMap: {}, ids: [], classMap: [], dests: [], ...names }) as unknown as LoadedAppended;
+  const refused = (a: Partial<LoadedAppended>, b: Partial<LoadedAppended>, why: RegExp) =>
+    assert.throws(() => between(source(0, a), source(1, b)), (error: unknown) => error instanceof CasterError && error.element === 'div[0]/object[1]' && /^caster: the appended documents at div\[0\]\/object\[0\] and div\[0\]\/object\[1\] /.test(error.message) && why.test(error.message));
+  refused({ roleMap: { Modulo: 'Div' } }, { roleMap: { Modulo: 'Sect' } }, /map the type Modulo to Div and to Sect in their RoleMap/);
+  refused({ ids: ['f-1'] }, { ids: ['f-1'] }, /both name the structure element "f-1" in their IDTree/);
+  refused({ classMap: ['Riquadro'] }, { classMap: ['Riquadro'] }, /both name the attribute class "Riquadro" in their ClassMap/);
+  refused({ dests: ['quadro-a'] }, { dests: ['quadro-a'] }, /both name the destination "quadro-a"/);
+  between(source(0, { roleMap: { Modulo: 'Div' }, ids: ['f-1'], classMap: ['A'], dests: ['a'] }), source(1, { roleMap: { Modulo: 'Div' }, ids: ['f-2'], classMap: ['B'], dests: ['b'] }));
+});
+
 // --- the walk side in a page: the strip cut, the list built (FR-001 to FR-003, FR-010, FR-014, FR-015) ---
 
 const DIST = path.join(path.dirname(fileURLToPath(new URL('../package.json', import.meta.url))), 'dist');
@@ -190,7 +201,7 @@ const OBJECT = (style = '') => `<object type="application/pdf" data="/form.pdf" 
 
 /** Each page's HTML, as one host strip's pages, printed or set aside in the page. */
 async function inPage(pages: string[], run: 'print' | 'setAside', { standard = 'ua-2', rootLabel = '', parked = '', form = FORM as Uint8Array, writer = 'pdf-lib' } = {}): Promise<{ error?: string; element?: string; list?: any; same?: boolean; aside?: string[]; kept?: number; warnings?: string[]; bytes?: Uint8Array; appended?: any[] }> {
-  const html = `<!doctype html><html lang="it"><head><meta charset="utf-8">
+  const html = `<!doctype html><html lang="it"><head><meta charset="utf-8"><title>Relazione con modulo</title>
 <script type="importmap">${JSON.stringify({ imports: { ...Object.fromEntries(['errors', 'data-beltype', 'flags', 'mime'].map((m) => [`@beltype/common/${m}`, `/common/${m}.js`])), '/src/emit/structureEmit.js': '/capture-emit.js' } })}</script>
 <style>@font-face { font-family: "Crimson Pro"; src: url("/fonts/CrimsonPro-Variable.ttf"); font-weight: 200 900; }
 body { margin: 0; } .s { position: relative; font: 12px "Crimson Pro"; } .p { width: 100mm; height: 140mm; overflow: hidden; }
@@ -316,6 +327,29 @@ function verdicts(bytes: Uint8Array, flavour: 'ua1' | 'ua2'): { qpdf: string | n
   };
 }
 
+/**
+ * Sign `fields` of `bytes` one after another with pyHanko, each an incremental update as PAdES signs, with a certificate made here for the test, then validate every signature against it (amended 2026-12-17: the fields are proved signable by signing them). Null where pyhanko or openssl is not on the path.
+ */
+function signedBy(bytes: Uint8Array, fields: string[]): { signed: Uint8Array; summary: string; ok: boolean } | null {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'caster-signed-'));
+  const at = (name: string) => path.join(dir, name);
+  const cert = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', at('key.pem'), '-out', at('cert.pem'), '-days', '2', '-subj', '/CN=Caster test signer', '-addext', 'keyUsage=critical,digitalSignature,nonRepudiation'], { encoding: 'utf8' });
+  if (cert.error) return null;
+  assert.equal(cert.status, 0, cert.stderr);
+  fs.writeFileSync(at('0.pdf'), bytes);
+  // The stamp's words in an embedded font: pyHanko's default stamp draws them in Courier, not embedded, which PDF/UA-2 8.4.5.5.1 refuses in the signer's revision; and in one drawn at 1000 units to the em, since pyHanko 0.38.2 writes /W in the font's own units, which 8.4.5.6 refuses for a font of 2048.
+  const font = path.join(FIXTURES, 'roads', 'fonts', 'SourceSansPro-Regular.otf');
+  fs.writeFileSync(at('pyhanko.yml'), `stamp-styles:\n  caster:\n    type: text\n    stamp-text: "Firmato da %(signer)s\\n%(ts)s"\n    text-box-style:\n      font: ${JSON.stringify(font)}\n`);
+  for (const [n, field] of fields.entries()) {
+    const sign = spawnSync('pyhanko', ['--config', at('pyhanko.yml'), 'sign', 'addsig', '--style-name', 'caster', '--field', field, '--existing-only', '--use-pades', 'pemder', '--key', at('key.pem'), '--cert', at('cert.pem'), '--no-pass', at(`${n}.pdf`), at(`${n + 1}.pdf`)], { encoding: 'utf8' });
+    if (sign.error) return null;
+    assert.equal(sign.status, 0, `pyHanko signs ${field}: ${sign.stderr}`);
+  }
+  const signed = new Uint8Array(fs.readFileSync(at(`${fields.length}.pdf`)));
+  const check = spawnSync('pyhanko', ['sign', 'validate', '--trust', at('cert.pem'), '--no-revocation-check', '--pretty-print', at(`${fields.length}.pdf`)], { encoding: 'utf8' });
+  return { signed, summary: check.stdout, ok: check.status === 0 };
+}
+
 /** The body, two pages, and the form after it under the author's label. */
 const BODY = ['<h1>Relazione</h1><p>Il corpo del documento.</p>', '<p>La seconda pagina.</p>', OBJECT("--pdf-page-label: decimal start 1 'Allegato 1, p. '")];
 
@@ -351,7 +385,25 @@ test('printed through forme, the form is grafted after the body: its page, its f
     runs.push(`${nums[i]} ${label.get(PDFName.of('S'))} ${label.lookupMaybe(PDFName.of('P'), PDFString, PDFHexString)?.decodeText() ?? ''}`.trim());
   }
   assert.deepEqual(runs, ['0 /r', '2 /D Allegato 1, p.']);
-  assert.deepEqual(seen.appended!.map(({ url, ...rest }) => ({ ...rest, url: new URL(url).pathname })), [{ url: '/form.pdf', domPath: seen.appended![0].domPath, pages: 1, fields: 4, tuRepairs: 1, warnings: [] }]);
+  assert.deepEqual(seen.appended!.map(({ url, ...rest }) => ({ ...rest, url: new URL(url).pathname })), [{ url: '/form.pdf', domPath: seen.appended![0].domPath, pages: 1, fields: 4, tuRepairs: 1, sigRepairs: 0, warnings: [] }]);
+});
+
+test('an unsigned signature field with no appearance is given an empty one and counted; the printed field is signed by pyHanko and the signature verifies (amended 2026-12-17)', async (t) => {
+  const bare = await variant((doc) => { widgetOf(doc, 'firma').delete(PDFName.of('AP')); });
+  const [loaded] = await loadAppended([object()], serving(bare), true);
+  assert.equal(loaded.sigRepairs, 1);
+  const { seen, bytes, doc, checked } = await grafted(t, bare);
+  assert.equal(seen.appended![0].sigRepairs, 1);
+  const appearance = doc.context.lookup(widgetOf(doc, 'firma').lookup(PDFName.of('AP'), PDFDict).get(PDFName.of('N'))) as PDFRawStream;
+  assert.deepEqual(appearance.dict.lookup(PDFName.of('BBox'), PDFArray).asArray().map(Number), [0, 0, 200, 40], 'empty, the size of the /Rect');
+  if (checked.qpdf !== null) assert.equal(checked.qpdf, '0', 'qpdf --check');
+  if (checked.failed !== null) assert.deepEqual(checked.failed, [], 'veraPDF ua2');
+  const signature = signedBy(bytes, ['firma']);
+  if (signature === null) return t.diagnostic('pyhanko or openssl is not on the path');
+  assert.ok(signature.ok, signature.summary);
+  const after = verdicts(signature.signed, 'ua2');
+  if (after.qpdf !== null) assert.equal(after.qpdf, '0', 'qpdf --check on the signed file');
+  if (after.failed !== null) assert.deepEqual(after.failed, [], 'veraPDF ua2 on the signed file');
 });
 
 test('the PDF 1.7 road under ua-1: the form grafted under a Part, veraPDF ua1 reported, not asserted', async (t) => {
@@ -366,4 +418,11 @@ test('the F24, under CASTER_F24: its 279 fields with their values, qpdf and vera
   assert.equal(Object.keys(await values(bytes)).length, 279);
   if (checked.qpdf !== null) assert.equal(checked.qpdf, '0', 'qpdf --check (SC-001)');
   if (checked.failed !== null) assert.deepEqual(checked.failed, [], 'veraPDF ua2 (SC-001)');
+  // Its two signature fields, unsigned and with no appearance, signed one after the other (amended 2026-12-17).
+  const signature = signedBy(bytes, ['firma', 'firma_iban']);
+  if (signature === null) return t.diagnostic('pyhanko or openssl is not on the path');
+  assert.ok(signature.ok, signature.summary);
+  const after = verdicts(signature.signed, 'ua2');
+  if (after.qpdf !== null) assert.equal(after.qpdf, '0', 'qpdf --check on the signed file');
+  if (after.failed !== null) assert.deepEqual(after.failed, [], 'veraPDF ua2 on the signed file');
 });

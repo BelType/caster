@@ -321,7 +321,7 @@ export async function print(input: PrintInput, given: GivenOptions = {}): Promis
     // An appended document is fetched, opened and refused here too, before the list; its page label is the author's, declared on the object (FR-015).
     const appended = await loadAppended(aside, gateway, accessible !== 'none');
     for (const source of appended) report.warnings.push(...source.warnings);
-    if (appended.length > 0) report.appended = appended.map((source) => ({ url: source.url, domPath: source.domPath, pages: source.pages, fields: source.fields.length, tuRepairs: source.tuRepairs, warnings: source.warnings }));
+    if (appended.length > 0) report.appended = appended.map((source) => ({ url: source.url, domPath: source.domPath, pages: source.pages, fields: source.fields.length, tuRepairs: source.tuRepairs, sigRepairs: source.sigRepairs, warnings: source.warnings }));
     const declared = appended.find((source) => source.label !== '');
     if (declared && rootLabel === '') throw new CasterError(`caster: the appended document at ${declared.domPath} declares the page label ${JSON.stringify(declared.label)}, and the document declares none on its root; a file's page labels begin at its first page, so declare --pdf-page-label on the root as well`, { element: declared.domPath });
     const labels = pageLabels.length === 0 ? [] : [...pageLabels, ...appended.flatMap((source) => [source.label, ...Array.from({ length: source.pages - 1 }, () => '')])];

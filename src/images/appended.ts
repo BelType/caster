@@ -114,10 +114,16 @@ export type LoadedAppended = {
   fields: string[];
   /** The widgets with a `/TU` and no `/Contents`, which the writer gives one. */
   tuRepairs: number;
+  /** The unsigned signature widgets with no appearance, which the writer gives an empty one (ruled 2026-12-17). */
+  sigRepairs: number;
   /** The source's `RoleMap`, name to name. */
   roleMap: Record<string, string>;
   /** The keys of the source's `IDTree`. */
   ids: string[];
+  /** The names in the source's `ClassMap`. */
+  classMap: string[];
+  /** The source's named destinations, `/Names /Dests` and the older `/Dests`. */
+  dests: string[];
   warnings: string[];
 };
 
@@ -159,7 +165,7 @@ export async function loadAppended(aside: readonly AsideObject[], gateway: Gatew
 }
 
 /** What {@link loadAppended} reads off an opened source, and its refusals; `at` names the element in a warning. */
-function inspect(doc: PDFDocument, refuse: (why: string) => CasterError, tagged: boolean, at: string): Pick<LoadedAppended, 'fields'|'tuRepairs'|'roleMap'|'ids'|'warnings'> {
+function inspect(doc: PDFDocument, refuse: (why: string) => CasterError, tagged: boolean, at: string): Pick<LoadedAppended, 'fields'|'tuRepairs'|'sigRepairs'|'roleMap'|'ids'|'classMap'|'dests'|'warnings'> {
   const { PDFDict, PDFArray, PDFName, PDFStream, PDFString, PDFHexString } = capability('pdf');
   const context = doc.context;
   const key = (name: string) => PDFName.of(name);
@@ -182,6 +188,7 @@ function inspect(doc: PDFDocument, refuse: (why: string) => CasterError, tagged:
 
   const fields: string[] = [];
   let tuRepairs = 0;
+  let sigRepairs = 0;
   const formDA = text(acroForm?.lookup(key('DA')));
   const fonts = acroForm?.lookupMaybe(key('DR'), PDFDict)?.lookupMaybe(key('Font'), PDFDict);
   const subsetWarned = new Set<string>();
@@ -201,6 +208,8 @@ function inspect(doc: PDFDocument, refuse: (why: string) => CasterError, tagged:
     const widgets = String(field.get(key('Subtype'))) === '/Widget' ? [field] : children;
     for (const widget of widgets) {
       const normal = widget.lookupMaybe(key('AP'), PDFDict)?.lookup(key('N'));
+      // An unsigned signature field with no appearance is the normal state of a form filled to be signed: the writer gives it an empty one (ruled 2026-12-17). A signed one was refused above.
+      if (ft === '/Sig' && !widget.has(key('AP'))) { sigRepairs++; continue; }
       if (!(normal instanceof PDFStream || normal instanceof PDFDict)) throw refuse(`has a field, ${JSON.stringify(name)}, with a widget that has no appearance (/AP /N), so a reader would draw it as it likes and the print as nothing; save the form with appearances`);
       const streams = normal instanceof PDFStream ? [normal] : normal.values().map((ref) => context.lookup(ref)).filter((s): s is InstanceType<typeof PDFStream> => s instanceof PDFStream);
       for (const stream of streams) {
@@ -232,7 +241,9 @@ function inspect(doc: PDFDocument, refuse: (why: string) => CasterError, tagged:
   }
   const roleMap: Record<string, string> = {};
   for (const [name, value] of tree?.lookupMaybe(key('RoleMap'), PDFDict)?.entries() ?? []) roleMap[name.decodeText()] = String(value).replace(/^\//u, '');
-  return { fields, tuRepairs, roleMap, ids: nameTreeKeys(context, tree?.lookupMaybe(key('IDTree'), PDFDict)), warnings };
+  const classMap = (tree?.lookupMaybe(key('ClassMap'), PDFDict)?.keys() ?? []).map((name) => name.decodeText());
+  const dests = [...nameTreeKeys(context, catalog.lookupMaybe(key('Names'), PDFDict)?.lookupMaybe(key('Dests'), PDFDict)), ...(catalog.lookupMaybe(key('Dests'), PDFDict)?.keys() ?? []).map((name) => name.decodeText())];
+  return { fields, tuRepairs, sigRepairs, roleMap, ids: nameTreeKeys(context, tree?.lookupMaybe(key('IDTree'), PDFDict)), classMap, dests, warnings };
 }
 
 /** The keys of a name tree, every leaf's, in order. */
