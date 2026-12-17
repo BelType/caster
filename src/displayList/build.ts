@@ -777,10 +777,8 @@ export async function buildDisplayList(measurement: MeasureResult, walk: WalkRes
         if (inputs.outline && source.alt !== '') outline.push({ element: elements.length - 1, title: source.alt, level: 1, page: pageCount, topPt: source.topPt });
         pageCount += source.pages;
     }
-    for (const [n, source] of appended.entries()) {
-        const other = appended.slice(n + 1).find((later) => later.ids.some((id) => source.ids.includes(id)));
-        if (other) throw new CasterError(`caster: the appended documents at ${source.domPath} and ${other.domPath} both name the structure element ${JSON.stringify(other.ids.find((id) => source.ids.includes(id)))} in their IDTree; an /ID is unique in a file`, { element: other.domPath });
-    }
+    for (const [n, source] of appended.entries())
+        for (const later of appended.slice(n + 1)) between(source, later);
     let pageLabels: DisplayList['pageLabels'] = [];
     if (inputs.pageLabels && inputs.pageLabels.length > 0) {
         if (inputs.pageLabels.length !== pageCount) {
@@ -953,6 +951,26 @@ export function clashes(source: LoadedAppended, elements: StructElement[], roleM
     const clash = source.ids.find((id) => ids.has(id));
     if (clash !== undefined)
         throw new CasterError(`caster: the appended document at ${source.domPath} names the structure element ${JSON.stringify(clash)} in its IDTree, and so does the document; an /ID is unique in a file`, { element: source.domPath });
+}
+
+/**
+ * Two appended documents' names against each other (amended 2026-12-17): the graft merges each into one dictionary or tree, so a name both use refuses the print by name, but for a `RoleMap` name both map to the same type, which is written once.
+ *
+ * @throws {CasterError} The first clash, naming the later element.
+ */
+export function between(earlier: LoadedAppended, later: LoadedAppended) {
+    const refuse = (why: string) => new CasterError(`caster: the appended documents at ${earlier.domPath} and ${later.domPath} ${why}`, { element: later.domPath });
+    for (const [name, role] of Object.entries(later.roleMap)) {
+        const own = earlier.roleMap[name];
+        if (own !== undefined && own !== role) throw refuse(`map the type ${name} to ${own} and to ${role} in their RoleMap; one file has one RoleMap`);
+    }
+    const shared = (a: string[], b: string[]) => b.find((name) => a.includes(name));
+    const id = shared(earlier.ids, later.ids);
+    if (id !== undefined) throw refuse(`both name the structure element ${JSON.stringify(id)} in their IDTree; an /ID is unique in a file`);
+    const style = shared(earlier.classMap, later.classMap);
+    if (style !== undefined) throw refuse(`both name the attribute class ${JSON.stringify(style)} in their ClassMap; one file has one ClassMap, and an element of either would take the other's attributes`);
+    const dest = shared(earlier.dests, later.dests);
+    if (dest !== undefined) throw refuse(`both name the destination ${JSON.stringify(dest)}; one file has one name for one place, and a link in either would open the other's`);
 }
 
 /** The photo rule's decision as the list records it: everything but the JPEG, which is a blob, and the time it took, which the report takes from the pass. */

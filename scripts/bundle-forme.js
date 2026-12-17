@@ -24,7 +24,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const vendorDir = path.join(here, '..', 'vendor');
 const FORME = path.resolve(process.env.FORME ?? path.join(here, '..', '..', 'forme'));
 
-/** The module and its glue, built for speed: raised to 1 750 000 for the appended document's graft, about 62 kB of headroom (2026-12-16). */
+/** The module and its glue, built for speed: raised to 1 750 000 for the appended document's graft, about 57 kB of headroom from forme `8d81287` (2026-12-17). */
 export const BUDGET = 1750000;
 
 /** The heading of `vendor/README.md`'s section on forme, which this script writes and `bundle-vendor.js` keeps. */
