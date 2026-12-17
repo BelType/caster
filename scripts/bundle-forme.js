@@ -8,7 +8,7 @@
  *
  *     node scripts/bundle-forme.js        (FORME=<checkout> to name another)
  *
- * The module and its glue are held to 1 600 000 bytes, and the script prints them beside the budget. The module is built for speed (Egildo's ruling of 2026-11-16): a server loads it once and keeps it warm, so the write is paid on every print and the size once. Measured 2026-11-16 (indicative, a busy machine), the write fell 22 % on the paper specimen and 25 % on a bill of 61 rows, every file byte for byte the size build's; the module grew from 940 796 to 1 519 698 bytes, and the budget, which was the 1 061 704 bytes forme let Caster delete (`harfbuzz-subset.wasm` and `pdf-lib.js`), is the speed build with about 69 kB of headroom.
+ * The module and its glue are held to 1 750 000 bytes (raised from 1 600 000 for the appended document's graft, Egildo's ruling of 2026-12-16), and the script prints them beside the budget. The module is built for speed (Egildo's ruling of 2026-11-16): a server loads it once and keeps it warm, so the write is paid on every print and the size once. Measured 2026-11-16 (indicative, a busy machine), the write fell 22 % on the paper specimen and 25 % on a bill of 61 rows, every file byte for byte the size build's; the module grew from 940 796 to 1 519 698 bytes, and the budget, which was the 1 061 704 bytes forme let Caster delete (`harfbuzz-subset.wasm` and `pdf-lib.js`), is the speed build with about 69 kB of headroom.
  *
  * @packageDocumentation
  */
@@ -24,8 +24,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const vendorDir = path.join(here, '..', 'vendor');
 const FORME = path.resolve(process.env.FORME ?? path.join(here, '..', '..', 'forme'));
 
-/** The module and its glue, built for speed, with about 69 kB of headroom (2026-11-16). */
-export const BUDGET = 1600000;
+/** The module and its glue, built for speed: raised to 1 750 000 for the appended document's graft, about 62 kB of headroom (2026-12-16). */
+export const BUDGET = 1750000;
 
 /** The heading of `vendor/README.md`'s section on forme, which this script writes and `bundle-vendor.js` keeps. */
 export const SECTION = '## `forme.js` and `forme_bg.wasm` are built from forme, not copied';

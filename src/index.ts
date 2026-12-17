@@ -63,6 +63,7 @@ import { photoOf, prepareImages } from './images/imagePass.ts';
 import { photoRuleRecord } from './images/photoRule.ts';
 import { inlineSvgImages } from './images/svgInline.ts';
 import { loadFacsimiles } from './images/facsimile.ts';
+import { loadAppended, setAside } from './images/appended.ts';
 
 import type { CasterOptions, GivenOptions } from './options.ts';
 import type { PreparedImage } from './images/imagePass.ts';
@@ -151,8 +152,13 @@ export async function print(input: PrintInput, given: GivenOptions = {}): Promis
     // 1b — every page built. Cicero builds a page's content only as the reader nears it and in idle time (*only the pages near the reader are built*, 2026-10-12), and the printer reads all of them; an engine with no such door (Paged.js) has built every page already, and a host's own strip is its own.
     if (!input.strip) await ((view as unknown) as { __beltypeCicero?: { buildAll?: () => Promise<unknown> } }).__beltypeCicero?.buildAll?.();
     // 2 — adapt. The engine's DOM becomes a `PageStrip` (§5) — or the host hands one over (*`print()` takes a strip from its host*, S62), because a strip is a fact about a DOM and not about an engine: a row of sized boxes nobody paginated is one. Otherwise which engine is read off the document — each leaves one root that the other never writes — and the printer refuses a document carrying both or neither by name rather than measuring the first thing it finds.
-    const strip = input.strip ?? (adapted = adaptStrip(doc));
-    standing = strip.pageElements;
+    const presented = input.strip ?? (adapted = adaptStrip(doc));
+    standing = presented.pageElements;
+    // *An appended document is grafted by the writer from the list* (2026-12-16): the pages that show only an appended document are dropped here, before anything measures them, and its own pages are grafted after the body's by the writer.
+    const { strip, aside, dropped } = setAside(presented, (element) => domPathOf(element, doc.body));
+    // *An appended document is refused under an archival claim*: a form Caster copies as it is and does not read.
+    const archivalClaim = archivalOf(options.standard);
+    if (aside.length > 0 && archivalClaim) throw new CasterError(`caster: the appended document at ${aside[0].domPath} is another PDF, which Caster copies as it is and does not read, so it cannot stand behind it under ${archivalClaim}; print without ${archivalClaim} in \`standard\``, { element: aside[0].domPath, flag: 'standard' });
     // THE CONSERVATION OF WORDS (S61) beside the strip: text the engine never took onto a page, which the census below, walking the strip, cannot meet.
     assertNothingBeside(strip);
     report.page = { widthPt: strip.pages[0].nominal.widthPt, heightPt: strip.pages[0].nominal.heightPt };
@@ -287,6 +293,7 @@ export async function print(input: PrintInput, given: GivenOptions = {}): Promis
     holdDomPaths();
     const walk = walkStructure(container, {
       pageIndexOf: (element) => indexOfPage(strip, element),
+      setAside: dropped,
       // R4: the adapter paired every clone with the original it is a fragment of and verified the whole set (*the engine stopped showing the original*, S47); the walk adopts rather than tags. R8: the adapter names the engine's own marks inside content; the walk names no class.
       twinOf: strip.twinOf,
       transparentOf: strip.transparent,
@@ -311,6 +318,13 @@ export async function print(input: PrintInput, given: GivenOptions = {}): Promis
     const imageBytes = await fetchImages(walk.images, gateway);
     // A facsimile (DESIGN.md S80) is a page of another PDF: fetched, opened and refused here, before the measurement, because the measurement places it by the page's own size.
     const facsimiles = await loadFacsimiles(walk.images, gateway);
+    // An appended document is fetched, opened and refused here too, before the list; its page label is the author's, declared on the object (FR-015).
+    const appended = await loadAppended(aside, gateway, accessible !== 'none');
+    for (const source of appended) report.warnings.push(...source.warnings);
+    if (appended.length > 0) report.appended = appended.map((source) => ({ url: source.url, domPath: source.domPath, pages: source.pages, fields: source.fields.length, tuRepairs: source.tuRepairs, warnings: source.warnings }));
+    const declared = appended.find((source) => source.label !== '');
+    if (declared && rootLabel === '') throw new CasterError(`caster: the appended document at ${declared.domPath} declares the page label ${JSON.stringify(declared.label)}, and the document declares none on its root; a file's page labels begin at its first page, so declare --pdf-page-label on the root as well`, { element: declared.domPath });
+    const labels = pageLabels.length === 0 ? [] : [...pageLabels, ...appended.flatMap((source) => [source.label, ...Array.from({ length: source.pages - 1 }, () => '')])];
 
     // An `<img>` whose file is an SVG leaves the raster road here (*an SVG that arrives through an `<img>` is a drawing*, S44), before anything reads paint order, because the drawing it becomes has to be in the document the two collectors and the measurement all walk. The structure element the walk already made for it — a `Figure` with the `alt`, or an artifact for `alt=""` — is what owns it either way; only the collector changes.
     releaseDomPaths();
@@ -528,7 +542,8 @@ export async function print(input: PrintInput, given: GivenOptions = {}): Promis
       ...(strip.backgrounds.length ? { pageBackgrounds: strip.backgrounds } : {}),
       ...(printMarks ? { printMarks } : {}),
       outline: true,
-      pageLabels,
+      pageLabels: labels,
+      appended,
       rasterSpecs: [...rasterSamples.keys()],
       rasterSamples,
       rasterPhotos,
@@ -613,7 +628,7 @@ export async function print(input: PrintInput, given: GivenOptions = {}): Promis
     const tableRecords = tableSidecar(walk.tables, grid.edges);
     Object.assign(composed, {
       ...(tableRecords.length > 0 ? { tables: tableRecords, idTree: derived.idTree } : {}),
-      ...(pageLabels.length > 0 ? { pageLabels: pageLabelRuns(pageLabels).records } : {}),
+      ...(labels.length > 0 ? { pageLabels: pageLabelRuns(labels).records } : {}),
       ...(written.images.length > 0 ? { images: imageRecords(written.images, derived.images, measurement, displayList, prepared), xobjects: written.xobjects } : {}),
       ...photoRuleOf(written.images, displayList),
       ...(walk.langs.length > 0 ? { langs: walk.langs } : {})

@@ -27,7 +27,8 @@ import { pageLabelRuns } from '../emit/pageLabels.ts';
 import { scopeNameOf } from '../walk/tableHeaders.ts';
 import { PX_TO_PT, round3 } from '../coordinates/units.ts';
 
-import type { ContentStart, ColourWriting, DisplayList, DocumentInfo, FontWidths, Writing, Item, Page, OutlineEntry, Resources, TextItem, TextOrigin, Fill, LinkItem, RectItem, VectorItem, VectorOrigin, Painting, Paint, Stroke, FormDefinition, ImageSource, PhotoEvidence, RasterSource } from '../displayList.ts';
+import type { ContentStart, ColourWriting, DisplayList, DocumentInfo, FontWidths, Writing, Item, Page, OutlineEntry, Resources, TextItem, TextOrigin, Fill, LinkItem, RectItem, VectorItem, VectorOrigin, Painting, Paint, Stroke, FormDefinition, ImageSource, PhotoEvidence, RasterSource, StructElement } from '../displayList.ts';
+import type { LoadedAppended } from '../images/appended.ts';
 import type { MeasuredLine, MeasuredPaint, MeasuredImage, MeasuredEmoji, MeasuredRun, MeasureResult } from '../measure/textMeasure.ts';
 import type { MeasuredVector, PaintSpec, RasterSpec, VectorNode } from '../vectors/vector.ts';
 import type { DecodedSamples } from '../images/samples.ts';
@@ -76,6 +77,8 @@ export type BuildInputs = {
   rasterPhotos?: ReadonlyMap<RasterSpec, PhotoDecision>;
   fonts: BuildFonts;
   images: BuildImages;
+  /** The documents appended after the body, loaded and checked (`images/appended.js`), in document order. Absent or empty where there is none. */
+  appended?: LoadedAppended[];
 };
 
 /** Where the font programs are, and what the report calls them. */
@@ -763,10 +766,25 @@ export async function buildDisplayList(measurement: MeasureResult, walk: WalkRes
             link.target.dest.element = resolved.destElement[i] as number;
     });
     const outline: OutlineEntry[] = headings.map((h, i) => ({ element: resolved.headingElement[i], ...h.entry }));
+    // *An appended document is grafted by the writer from the list*: after the tree is resolved, whose pruning would drop an element with no content, one fragment per source joins the root, last, with no children; the writer grafts the source's tree as its kids. Its bookmark points at its first page, which follows the body's.
+    const appended = inputs.appended ?? [];
+    const elements = resolved.structure.elements;
+    let pageCount = measurement.pageCount;
+    for (const [n, source] of appended.entries()) {
+        clashes(source, elements, resolved.structure.roleMap);
+        elements.push({ type: inputs.pdf === '1.7' ? 'Part' : 'DocumentFragment', path: `${elements[0].path}/${inputs.pdf === '1.7' ? 'Part' : 'DocumentFragment'}[${n}]`, children: [], appended: n });
+        elements[0].children.push(elements.length - 1);
+        if (inputs.outline && source.alt !== '') outline.push({ element: elements.length - 1, title: source.alt, level: 1, page: pageCount, topPt: source.topPt });
+        pageCount += source.pages;
+    }
+    for (const [n, source] of appended.entries()) {
+        const other = appended.slice(n + 1).find((later) => later.ids.some((id) => source.ids.includes(id)));
+        if (other) throw new CasterError(`caster: the appended documents at ${source.domPath} and ${other.domPath} both name the structure element ${JSON.stringify(other.ids.find((id) => source.ids.includes(id)))} in their IDTree; an /ID is unique in a file`, { element: other.domPath });
+    }
     let pageLabels: DisplayList['pageLabels'] = [];
     if (inputs.pageLabels && inputs.pageLabels.length > 0) {
-        if (inputs.pageLabels.length !== measurement.pageCount) {
-            throw new CasterError(`caster: ${inputs.pageLabels.length} page-label declaration(s) for ${measurement.pageCount} page(s); every page is asked, and a page that declares nothing continues the run above it`);
+        if (inputs.pageLabels.length !== pageCount) {
+            throw new CasterError(`caster: ${inputs.pageLabels.length} page-label declaration(s) for ${pageCount} page(s); every page is asked, and a page that declares nothing continues the run above it`);
         }
         pageLabels = copy(pageLabelRuns(inputs.pageLabels).runs, 'page labels');
     }
@@ -785,6 +803,7 @@ export async function buildDisplayList(measurement: MeasureResult, walk: WalkRes
         return key;
     };
     const resources: Resources = { blobs, fonts: [], images: {}, forms, rasters: {}, emoji: {} };
+    if (appended.length > 0) resources.appended = await Promise.all(appended.map(async (source) => ({ blob: await blobOf(source.bytes), url: source.url, pages: source.pages })));
     const upemOf: Map<string,number> = new Map<any, any>();
     for (const segment of measurement.segments) {
         if (!upemOf.has(segment.instanceKey))
@@ -902,7 +921,7 @@ export async function buildDisplayList(measurement: MeasureResult, walk: WalkRes
             ...(inputs.pdf ? { pdf: inputs.pdf } : {}),
             conformance: inputs.conformance,
             ...(inputs.archival ? { archival: inputs.archival } : {}),
-            pageCount: measurement.pageCount,
+            pageCount,
             created: inputs.created,
         },
         writing: listWriting,
@@ -917,6 +936,23 @@ export async function buildDisplayList(measurement: MeasureResult, walk: WalkRes
     // *An archival claim is kept or refused* (S109): likewise, a list the file could not keep PDF/A-4 for is refused here, by name.
     checkArchival(list);
     return { list, origins };
+}
+
+/**
+ * An appended document's `RoleMap` and `IDTree` against the body's tree (FR-008): the same custom type mapped to another, or an `/ID` the body's tree already has, refuses the print by name, since the graft merges both into one dictionary.
+ *
+ * @throws {CasterError} The first clash, naming the element.
+ */
+export function clashes(source: LoadedAppended, elements: StructElement[], roleMap: { type: string, mapped: string }[]|undefined) {
+    for (const [name, role] of Object.entries(source.roleMap)) {
+        const own = roleMap?.find((entry) => entry.type === name)?.mapped;
+        if (own !== undefined && own !== role)
+            throw new CasterError(`caster: the appended document at ${source.domPath} maps the type ${name} to ${role} in its RoleMap, and the document maps it to ${own}; one file has one RoleMap`, { element: source.domPath });
+    }
+    const ids = new Set(elements.map((element) => element.id).filter((id) => id !== undefined));
+    const clash = source.ids.find((id) => ids.has(id));
+    if (clash !== undefined)
+        throw new CasterError(`caster: the appended document at ${source.domPath} names the structure element ${JSON.stringify(clash)} in its IDTree, and so does the document; an /ID is unique in a file`, { element: source.domPath });
 }
 
 /** The photo rule's decision as the list records it: everything but the JPEG, which is a blob, and the time it took, which the report takes from the pass. */

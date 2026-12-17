@@ -291,6 +291,22 @@
      "f182f3eb96a2ae850d1b2aa5a3b85d4a6f2960e8a238f5d6cf8b012579c1de54"
     ]
    }
+  },
+  {
+   "name": "appended",
+   "why": "a document that ends in another PDF, a tagged form with live fields (`data-print=\"append\"`), set aside from the strip and carried by the list for the writer to graft; the oracle refuses it by name, forme writes it",
+   "refused": "caster: the display list appends https://print.invalid/appended/form.pdf, and the TypeScript writer does not graft an appended document; print with writer: 'forme'",
+   "list": {
+    "bytes": 4505,
+    "blobs": [
+     "38fe21b70996fca02d9b8c74f907e02e0fe346414ec74bf87ef5de5c981ffe79",
+     "3a6553362860271531bcfb1ce5bbcda73765ebc9267c25922bd0f985213054d1"
+    ]
+   },
+   "recorded": {
+    "caster": "97ba9b9",
+    "cicero": "npm 0.1.17"
+   }
   }
  ]
 }
