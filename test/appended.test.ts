@@ -126,10 +126,10 @@ const serving = (bytes: Uint8Array, mimeType = 'application/pdf') => ({ getBytes
 
 const widgetOf = (doc: PDFDocument, field: string) => doc.getForm().getField(field).acroField.getWidgets()[0].dict;
 
-test('the form loads: its pages, the top of its first page, its fields by full name, the one /TU to copy into /Contents', async () => {
+test('the form loads: its pages, the top of its first page, its fields by full name, the one /TU to copy into /Contents and the three /Contents to copy into /TU', async () => {
   const [loaded] = await loadAppended([object()], serving(FORM), true);
-  assert.deepEqual({ pages: loaded.pages, topPt: loaded.topPt, fields: loaded.fields, tuRepairs: loaded.tuRepairs, sigRepairs: loaded.sigRepairs, classMap: loaded.classMap, dests: loaded.dests, warnings: loaded.warnings, bytes: loaded.bytes === FORM },
-    { pages: 1, topPt: 595, fields: ['contribuente.nome', 'contribuente.cap', 'consenso', 'firma'], tuRepairs: 1, sigRepairs: 0, classMap: [], dests: [], warnings: [], bytes: true });
+  assert.deepEqual({ pages: loaded.pages, topPt: loaded.topPt, fields: loaded.fields, tuRepairs: loaded.tuRepairs, sigRepairs: loaded.sigRepairs, contentsRepairs: loaded.contentsRepairs, unsigned: loaded.unsigned, classMap: loaded.classMap, dests: loaded.dests, warnings: loaded.warnings, bytes: loaded.bytes === FORM },
+    { pages: 1, topPt: 595, fields: ['contribuente.nome', 'contribuente.cap', 'consenso', 'firma'], tuRepairs: 1, sigRepairs: 0, contentsRepairs: 3, unsigned: 0, classMap: [], dests: [], warnings: [], bytes: true });
 });
 
 test('loadAppended refuses, by name, every source the spec refuses, each seen with only its own change', async () => {
@@ -143,7 +143,21 @@ test('loadAppended refuses, by name, every source the spec refuses, each seen wi
   await refused('runs JavaScript when it opens', await variant((doc) => { doc.catalog.set(PDFName.of('OpenAction'), doc.context.obj({ S: 'JavaScript', JS: PDFString.of('app.alert(1)') })); }));
   await refused('carries optional content', await variant((doc) => { doc.catalog.set(PDFName.of('OCProperties'), doc.context.obj({ OCGs: [] })); }));
   await refused('is an XFA form', await variant((doc) => { doc.getForm().acroForm.dict.set(PDFName.of('XFA'), doc.context.obj([])); }));
-  await refused('has a signed signature field, "firma"', await variant((doc) => { doc.getForm().getField('firma').acroField.dict.set(PDFName.of('V'), doc.context.obj({ Type: 'Sig' })); }));
+  // A field with no words: no /TU, no /Contents, no Lbl (second round, 2026-12-17); under 'none' it is printed.
+  const wordless = await variant((doc) => { widgetOf(doc, 'firma').delete(PDFName.of('Contents')); });
+  await refused('has a field, "firma", with no words a reader could say: no /TU, no /Contents and no Lbl', wordless);
+  assert.equal((await loadAppended([object()], serving(wordless), false))[0].fields.length, 4);
+  // A Lbl in its Form element is words enough.
+  const labelled = await variant((doc) => {
+    widgetOf(doc, 'firma').delete(PDFName.of('Contents'));
+    const tree = doc.catalog.lookup(PDFName.of('StructTreeRoot'), PDFDict).lookup(PDFName.of('ParentTree'), PDFDict).lookup(PDFName.of('Nums'), PDFArray);
+    const form = tree.lookup(tree.asArray().findIndex((n) => String(n) === '4') + 1, PDFDict);
+    const kids = form.get(PDFName.of('K'));
+    const all = kids instanceof PDFArray ? kids : doc.context.obj([kids]);
+    all.push(doc.context.register(doc.context.obj({ Type: 'StructElem', S: 'Lbl', P: tree.get(tree.asArray().findIndex((n) => String(n) === '4') + 1) })));
+    form.set(PDFName.of('K'), all);
+  });
+  assert.equal((await loadAppended([object()], serving(labelled), true))[0].fields.length, 4);
   await refused('has a field, "consenso", with a widget that has no appearance', await variant((doc) => { widgetOf(doc, 'consenso').delete(PDFName.of('AP')); }));
   await refused('draws the field "contribuente.nome" in the font Helvetica, which is not embedded', await variant(async (doc) => {
     const helvetica = await doc.embedFont(StandardFonts.Helvetica);
@@ -304,7 +318,12 @@ test('an appended object is refused by name where it shares a page, is followed 
   await refused(['<p>Uno.</p>', `<section>${OBJECT()}</section>`], /^caster: the appended document at \S+ is inside other content, at \S+/);
   await refused([OBJECT()], /^caster: the appended document at \S+ is on the first page, so the document has no body/);
   await refused(['<p>Uno.</p>', OBJECT()], /^caster: the appended document at \S+ is another PDF, which Caster copies as it is and does not read, so it cannot stand behind it under a-4/, { standard: 'ua-2,a-4' });
-  await refused(['<p>Uno.</p>', OBJECT('--pdf-page-label: decimal')], /^caster: the appended document at \S+ declares the page label "decimal", and the document declares none on its root/);
+});
+
+test('a label on the appended object where the root declares none opens a decimal run at the first page (second round, 2026-12-17)', async () => {
+  const seen = await inPage(['<p>Uno.</p>', OBJECT("--pdf-page-label: decimal start 1 'Allegato, p. '")], 'print');
+  assert.match(String(seen.error), /the TypeScript writer does not graft/);
+  assert.deepEqual(seen.list.pageLabels, [{ page: 0, label: { style: 'D', prefix: '', start: 1 } }, { page: 1, label: { style: 'D', prefix: 'Allegato, p. ', start: 1 } }]);
 });
 
 // --- end to end under forme: the file itself (SC-001, SC-002, SC-005; the bookmark and the label; the 1.7 road) ---
@@ -354,14 +373,14 @@ function signedBy(bytes: Uint8Array, fields: string[]): { signed: Uint8Array; su
 const BODY = ['<h1>Relazione</h1><p>Il corpo del documento.</p>', '<p>La seconda pagina.</p>', OBJECT("--pdf-page-label: decimal start 1 'Allegato 1, p. '")];
 
 /** Print the body with `form` appended through forme, and hold the file to the source: its pages, every field's value, qpdf and veraPDF where they are on the path. */
-async function grafted(t: { diagnostic: (message: string) => void }, form: Uint8Array, standard = 'ua-2') {
+async function grafted(t: { diagnostic: (message: string) => void }, form: Uint8Array, standard = 'ua-2', unsigned: string[] = []) {
   const seen = await inPage(BODY, 'print', { form, writer: 'forme', standard, rootLabel: 'lower-roman' });
   assert.equal(seen.error, undefined, seen.error);
   const bytes = seen.bytes!;
   const doc = await PDFDocument.load(bytes, { updateMetadata: false });
   const source = await PDFDocument.load(form, { updateMetadata: false });
   assert.equal(doc.getPageCount(), 2 + source.getPageCount());
-  assert.deepEqual(await values(bytes), await values(form), 'every field, with the value the source has (SC-002)');
+  assert.deepEqual(await values(bytes), { ...await values(form), ...Object.fromEntries(unsigned.map((name) => [name, ''])) }, 'every field, with the value the source has (SC-002), a signed one unsigned');
   const checked = verdicts(bytes, standard === 'ua-1' ? 'ua1' : 'ua2');
   if (checked.qpdf === null) t.diagnostic('qpdf is not on the path');
   if (checked.failed === null) t.diagnostic('verapdf is not on the path');
@@ -385,7 +404,7 @@ test('printed through forme, the form is grafted after the body: its page, its f
     runs.push(`${nums[i]} ${label.get(PDFName.of('S'))} ${label.lookupMaybe(PDFName.of('P'), PDFString, PDFHexString)?.decodeText() ?? ''}`.trim());
   }
   assert.deepEqual(runs, ['0 /r', '2 /D Allegato 1, p.']);
-  assert.deepEqual(seen.appended!.map(({ url, ...rest }) => ({ ...rest, url: new URL(url).pathname })), [{ url: '/form.pdf', domPath: seen.appended![0].domPath, pages: 1, fields: 4, tuRepairs: 1, sigRepairs: 0, warnings: [] }]);
+  assert.deepEqual(seen.appended!.map(({ url, ...rest }) => ({ ...rest, url: new URL(url).pathname })), [{ url: '/form.pdf', domPath: seen.appended![0].domPath, pages: 1, fields: 4, tuRepairs: 1, sigRepairs: 0, contentsRepairs: 3, unsigned: 0, warnings: [] }]);
 });
 
 test('an unsigned signature field with no appearance is given an empty one and counted; the printed field is signed by pyHanko and the signature verifies (amended 2026-12-17)', async (t) => {
@@ -406,10 +425,32 @@ test('an unsigned signature field with no appearance is given an empty one and c
   if (after.failed !== null) assert.deepEqual(after.failed, [], 'veraPDF ua2 on the signed file');
 });
 
-test('the PDF 1.7 road under ua-1: the form grafted under a Part, veraPDF ua1 reported, not asserted', async (t) => {
+test('a signed source is grafted: its field unsigned, counted and warned, drawn empty, the signed original attached to its fragment byte for byte; the printed field is signed again (second round, 2026-12-17)', async (t) => {
+  const source = signedBy(FORM, ['firma']);
+  if (source === null) return t.diagnostic('pyhanko or openssl is not on the path');
+  assert.ok(source.ok, source.summary);
+  const { seen, bytes, doc, checked } = await grafted(t, source.signed, 'ua-2', ['firma']);
+  assert.deepEqual({ unsigned: seen.appended![0].unsigned, sigRepairs: seen.appended![0].sigRepairs }, { unsigned: 1, sigRepairs: 0 });
+  assert.match(seen.warnings!.join('\n'), /has a signed signature field, "firma", which arrives unsigned: a signature cannot survive the copy\. The signed original is attached to the print, where it still verifies/);
+  const appearance = doc.context.lookup(widgetOf(doc, 'firma').lookup(PDFName.of('AP'), PDFDict).get(PDFName.of('N'))) as PDFRawStream;
+  assert.equal(appearance.contents.length, 0, 'drawn empty, the stamp left behind');
+  const fragment = doc.context.enumerateIndirectObjects().map(([, o]) => o).find((o): o is PDFDict => o instanceof PDFDict && String(o.get(PDFName.of('S'))) === '/DocumentFragment')!;
+  const spec = fragment.lookup(PDFName.of('AF'), PDFArray).lookup(0, PDFDict);
+  assert.deepEqual([String(spec.get(PDFName.of('AFRelationship'))), spec.lookup(PDFName.of('UF'), PDFString, PDFHexString).decodeText()], ['/Source', 'form.pdf']);
+  const attached = spec.lookup(PDFName.of('EF'), PDFDict).lookup(PDFName.of('F')) as PDFRawStream;
+  assert.ok(Buffer.from(attached.contents).equals(Buffer.from(source.signed)), 'the signed original, byte for byte, so its signature verifies as it did');
+  const files = doc.catalog.lookup(PDFName.of('Names'), PDFDict).lookup(PDFName.of('EmbeddedFiles'), PDFDict).lookup(PDFName.of('Names'), PDFArray);
+  assert.equal(files.lookup(1), spec, 'listed where a reader lists attachments');
+  if (checked.qpdf !== null) assert.equal(checked.qpdf, '0', 'qpdf --check');
+  if (checked.failed !== null) assert.deepEqual(checked.failed, [], 'veraPDF ua2');
+  const again = signedBy(bytes, ['firma']);
+  assert.ok(again!.ok, again!.summary);
+});
+
+test('the PDF 1.7 road under ua-1: the form grafted under a Part, each field given its /TU, and veraPDF ua1 passes (second round, 2026-12-17)', async (t) => {
   const { checked } = await grafted(t, FORM, 'ua-1');
   if (checked.qpdf !== null) assert.equal(checked.qpdf, '0', 'qpdf --check');
-  if (checked.failed !== null) t.diagnostic(`veraPDF ua1: ${checked.failed.length ? checked.failed.join(', ') : 'PASS'}`);
+  if (checked.failed !== null) assert.deepEqual(checked.failed, [], 'veraPDF ua1, which failed 7.18.1-3 on the three fields with a /Contents and no /TU');
 });
 
 test('the F24, under CASTER_F24: its 279 fields with their values, qpdf and veraPDF ua2', { skip: process.env.CASTER_F24 ? false : 'CASTER_F24 names no filled F24' }, async (t) => {
