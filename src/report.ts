@@ -706,8 +706,8 @@ export type Report = {
   images?: ReportImage[];
   /** The `<img>` elements whose file was an SVG and which were seated as drawings rather than decoded to pixels (*an SVG that arrives through an `<img>` is a drawing*, S44). An empty list is the ordinary answer; a non-empty one says which pictures in this file are vectors that arrived through an `<img>`. */
   svgImages?: { domPath: string, src: string }[];
-  /** The documents appended after the body (*an appended document is grafted by the writer from the list*): per source its URL, its element, its pages, its fields, the widgets the writer gives a `/Contents` from their `/TU`, and its warnings, which are in `warnings` too. Absent where there is none. */
-  appended?: { url: string, domPath: string, pages: number, fields: number, tuRepairs: number, sigRepairs: number, warnings: string[] }[];
+  /** The documents appended after the body (*an appended document is grafted by the writer from the list*): per source its URL, its element, its pages, its fields, the widgets the writer gives a `/Contents` from their `/TU` (`tuRepairs`), the unsigned signature widgets it gives an empty appearance (`sigRepairs`), the fields it gives a `/TU` from their widget's `/Contents` (`contentsRepairs`), the signed signature fields that arrive unsigned beside the attached original (`unsigned`), and its warnings, which are in `warnings` too. Absent where there is none. */
+  appended?: { url: string, domPath: string, pages: number, fields: number, tuRepairs: number, sigRepairs: number, contentsRepairs: number, unsigned: number, warnings: string[] }[];
   xobjects?: number;
   color?: ReportColor & { conversion?: ReportConversion };
   paint?: ReportPaint[];
