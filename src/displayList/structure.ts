@@ -182,7 +182,13 @@ export function resolveStructure(tree: StructureNode, contents: ContentRef[], li
   const written = pdf17 ? new Map(kept.map((entry) => [entry, entry.node.tag === 'FENote' ? 'Note' : entry.node.tag])) : writtenTypes(kept);
   let notes = 0;
   const seqOf = (entry: Entry): number => {
-    entry.seq ??= Math.min(...entry.contents.map((c) => c.seq), ...entry.kids.map(seqOf), NO_CONTENT);
+    // A fold, not a spread: the Document element's kids are every top-level block of a book (caster#24).
+    if (entry.seq === undefined) {
+      let seq = NO_CONTENT;
+      for (const c of entry.contents) seq = Math.min(seq, c.seq);
+      for (const kid of entry.kids) seq = Math.min(seq, seqOf(kid));
+      entry.seq = seq;
+    }
     return entry.seq;
   };
   const keptIndex = new Map(kept.map((entry) => [entry.node.path, entry.index as number]));

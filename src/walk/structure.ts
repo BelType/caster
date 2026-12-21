@@ -1580,11 +1580,12 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
     if (options.renders) {
         const renders = options.renders;
         const kept = blocks.filter((b) => renders(b));
+        // Refilled one by one, in place: a book's blocks outnumber the call arguments the engine's stack holds (caster#24).
         blocks.length = 0;
-        blocks.push(...kept);
+        for (const block of kept) blocks.push(block);
         const keptSvgs = svgs.filter((r) => renders(r.element));
         svgs.length = 0;
-        svgs.push(...keptSvgs);
+        for (const svg of keptSvgs) svgs.push(svg);
         // `any`: the two lists hold different records that share only `element`, and a union element type would refuse the push back into either.
         for (const list of ([images, paints, shapes] as any[][])) {
             const out = [];
@@ -1595,7 +1596,7 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
                 if (twin && !(list === images && list.some((other) => other.element === twin && other.src === item.src && other.kind === item.kind))) out.push({ ...item, element: twin });
             }
             list.length = 0;
-            list.push(...out);
+            for (const item of out) list.push(item);
         }
         for (const { element, path } of unrenderedAnchors) {
             const twin = twinsOf.get(element)?.[0];

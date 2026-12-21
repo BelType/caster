@@ -198,6 +198,18 @@ export function aboveClip(area: PageClip, yPx: number, hPx: number): boolean {
 }
 
 /**
+ * How many pages the measured items reach: one past the highest `page` among them, and at least one.
+ *
+ * @remarks
+ * A loop, never a spread: a book's segments outnumber the call arguments the engine's stack holds (codeberg.org/BelType/caster issue 24).
+ */
+export function pageCountOf(...lists: readonly (readonly { page: number }[])[]): number {
+  let count = 1;
+  for (const list of lists) for (const item of list) count = Math.max(count, item.page + 1);
+  return count;
+}
+
+/**
  * What a caller hands `measureText`; every member is optional, and each absent one reproduces the experiment that preceded it.
  *
  * @remarks
@@ -1295,7 +1307,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
         emoji,
         usedInstances: [...usedInstances.values()],
         claimed,
-        pageCount: Math.max(1, ...segments.map((s) => s.page + 1), ...paints.map((p) => p.page + 1), ...images.map((i) => i.page + 1), ...vectors.map((v) => v.page + 1), ...emoji.map((e) => e.page + 1)),
+        pageCount: pageCountOf(segments, paints, images, vectors, emoji),
         containerScrollWidthPx: container.scrollWidth,
         trailingLetterSpacing,
         trailingSamples,
