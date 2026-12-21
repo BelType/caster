@@ -313,7 +313,9 @@ export async function print(input: PrintInput, given: GivenOptions = {}): Promis
     if (archival === 'a-4') report.archival = 'pdfa4';
     else if (archival) report.archival = archival === 'a-2a' && walk.inferred.length > 0 ? 'pdfa2u' : (`pdfa2${archival.slice(3)}` as 'pdfa2b'|'pdfa2u'|'pdfa2a');
     if (pdf17) report.version = '1.7';
-    report.warnings.push(...walk.warnings, ...breaks);
+    // One by one: a book's warnings can outnumber the call arguments the engine's stack holds (caster#24).
+    for (const warning of walk.warnings) report.warnings.push(warning);
+    for (const warning of breaks) report.warnings.push(warning);
     // The image bytes, before the measurement rather than after it. The order of `coordinates-and-pages.md` (E10) puts everything that is not a measurement outside the neutralised window, and this is outside it in both directions: fetching reads no layout at all. It has to happen first because only the file says what an image's stored pixel size and EXIF orientation are — `naturalWidth` is the size after the engine applied the orientation, so a sideways-stored JPEG measured from the DOM was placed with the identity orientation and printed on its side, with the file's own tag in the report saying otherwise.
     const imageBytes = await fetchImages(walk.images, gateway);
     // A facsimile (DESIGN.md S80) is a page of another PDF: fetched, opened and refused here, before the measurement, because the measurement places it by the page's own size.
@@ -380,7 +382,7 @@ export async function print(input: PrintInput, given: GivenOptions = {}): Promis
     const svg = collectSvg({ container, order, roots: walk.svgs, chains, clipToPage, faceOf });
     // Blink paints the disc, circle and square markers as shapes, not glyphs; each is drawn under the `Lbl` the walk gave it (`vectors/listMarkers.js`).
     const markers = collectListMarkers(walk.markerShapes, { order, chains, container });
-    walk.artifacts.push(...boxes.artifacts, ...svg.artifacts, ...grid.artifacts);
+    for (const artifact of [...boxes.artifacts, ...svg.artifacts, ...grid.artifacts]) walk.artifacts.push(artifact);
     step('walk');
 
     // 8 — measure, inside the one neutralised window.
@@ -480,11 +482,11 @@ export async function print(input: PrintInput, given: GivenOptions = {}): Promis
       }
       skipInk = { maxDilationPx: MAX_DILATION_PX, bandInsetPx: BAND_INSET_PX, source: BLINK_SOURCE, runs: cut.records };
     }
-    measurement.vectors.push(...decorations.requests.map((request, index) => ({
+    decorations.requests.forEach((request, index) => measurement.vectors.push({
       ...request,
       domIndex: measurement.paragraphs[walkedDecorations[index].line.paragraph]?.domIndex ?? 0
-    })));
-    walk.artifacts.push(...decorations.artifacts);
+    }));
+    for (const artifact of decorations.artifacts) walk.artifacts.push(artifact);
 
     // 9–10 — images and emit. `emitStructure` embeds the fonts, writes the content streams, the structure tree, the parent tree, the colour resources, the vectors, the images and the XMP.
     //

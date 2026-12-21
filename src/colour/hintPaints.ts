@@ -82,7 +82,8 @@ export function hintPaints(container: HTMLElement, blocks: HTMLElement[], paints
     if (indices.length === 0) {
       throw new CasterError(`hintPaints: ${path} declares a colour hint but contains nothing the exporter measures`, { element: path });
     }
-    const domIndex = Math.min(...indices) - 0.5;
+    // A fold, not a spread: a hinted wrapper can hold a whole book (caster#24).
+    const domIndex = indices.reduce((least, index) => Math.min(least, index)) - 0.5;
 
     const style = getComputedStyle(element);
     const [top, right, bottom, left] = borderWidths(style);
