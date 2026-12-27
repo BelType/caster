@@ -25,7 +25,7 @@ import { activeFrame, toLocal, toLocalOn, toLocalY } from '../coordinates/frame.
 import { beginChains, invert, inverseRectOf, isIdentityMatrix } from '../coordinates/ctm.ts';
 import { colorKey } from '../colour/colorHints.ts';
 import { clusterMetrics, splitForRaster } from './emoji.ts';
-import { lineTop } from './conservation.ts';
+import { hiddenLine, lineTop, lineWindows } from './conservation.ts';
 import { CasterError } from '../errors.ts';
 import { fontVariantTags } from './fontVariant.ts';
 
@@ -983,6 +983,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
     const neutralHeightPx: number[] = [];
     /** The segments that end in a hyphen Blink drew: its hyphen is the last glyph and carries no letter-spacing, so it is no part of the trailing-spacing vote. */
     const hyphenated = new Set<number>();
+    const windowOf = lineWindows(container);
     const clipMemo = new Map<Element, Map<number, ClipSpec[]>>();
     const clipsOfCached = (parent: Element, page: number, chain: Matrix|null): ClipSpec[] => {
         let byPage = clipMemo.get(parent);
@@ -1050,7 +1051,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                         const page = local ? local.page : Math.max(0, Math.floor((rect.left - containerRect.left) / COLUMN_WIDTH_PX));
                         const topPx = local ? local.yPx : rect.top - containerRect.top;
                         // R5's clip, for the same reason and in the same place the text branch applies it: a colour cluster in a straddler's tail is the continuation clone's, and the clone raster is the one that prints. It was missing here, so an emoji below the cut printed twice.
-                        if (clipped(page, lineTop(topPx, local ? local.hPx : rect.height, parent), local ? local.hPx : rect.height, parent)) continue;
+                        if (hiddenLine(windowOf(parent), rect, parent) || clipped(page, lineTop(topPx, local ? local.hPx : rect.height, parent), local ? local.hPx : rect.height, parent)) continue;
                         // The whole family list, not the one family the shaper matched: the canvas has to fall back the way the DOM did, and a font string naming only `LatinA` would resolve to a face with no emoji in it.
                         const clusterFont = `${style.fontStyle} ${style.fontWeight} ${sizePx}px ${style.fontFamily}`;
                         const metrics = clusterMetrics(part.text, clusterFont);
@@ -1096,7 +1097,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                         const page = local ? local.page : Math.max(0, Math.floor((piece.rect.left - containerRect.left) / COLUMN_WIDTH_PX));
                         const topPx = local ? local.yPx : piece.rect.top - containerRect.top;
                         // R5's clip comes before the pushes, and that order is load-bearing: `origins` and `segments` are read back in lockstep by the baseline-probe pass below, so a piece dropped after its origin was recorded would shift every probe by one from there on.
-                        if (clipped(page, lineTop(topPx, local ? local.hPx : piece.rect.height, parent), local ? local.hPx : piece.rect.height, parent)) return;
+                        if (hiddenLine(windowOf(parent), piece.rect, parent) || clipped(page, lineTop(topPx, local ? local.hPx : piece.rect.height, parent), local ? local.hPx : piece.rect.height, parent)) return;
                         origins.push({ node: item.node, start: piece.start, end: piece.end, rect: piece.rect, segment: segments.length });
                         if (hyphen)
                             hyphenated.add(segments.length);

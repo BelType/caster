@@ -26,9 +26,55 @@ export type RenderedText = {
   page: number;
   /** R5's clip in viewport space, the page box's top and the flow box's bottom (*R5's head is the page box and its foot is the cut*, S69); null for margin content and for an engine that moves its overflow instead of clipping it. */
   clip: { top: number, bottom: number, sliceTop?: number }|null;
-  /** The node's client rectangles, at least one of them inside `clip`. */
+  /** The node's client rectangles, at least one of them {@link RenderedText.presented}. */
   rects: DOMRect[];
+  /** Whether a line of this node is presented by this page: inside `clip`, or below it and hidden by a box that ends on this page, which no other page will show either. */
+  presented: (rect: DOMRect) => boolean;
+  /** No line of it is inside `clip`: it is here only as hidden text. */
+  offPage: boolean;
 };
+
+/** The top and bottom, in viewport space, that the boxes around an element leave to a line. */
+export type LineWindow = { top: number, bottom: number };
+
+/**
+ * The {@link LineWindow} of each element asked, kept: every `overflow-y` but `visible` narrows it to the padding box (CSS Overflow 3 §3).
+ *
+ * @remarks
+ * A slice wrapper does not narrow it, nor does a box of one pixel by one, which authors keep for a screen reader. A piece of a divided box does not narrow it at an edge the cut made, so nothing is hidden there without a word.
+ */
+export function lineWindows(container: Element): (element: Element) => LineWindow {
+  const view = container.ownerDocument.defaultView ?? window;
+  const known = new Map<Element, LineWindow>();
+  const open = { top: -Infinity, bottom: Infinity };
+  const of = (element: Element | null): LineWindow => {
+    if (!element || element === container || !container.contains(element)) return open;
+    let answer = known.get(element);
+    if (answer) return answer;
+    answer = of(above(element));
+    const style = view.getComputedStyle(element);
+    const words = (element.getAttribute('data-beltype') ?? '').split(/\s+/u);
+    if (style.overflowY !== 'visible' && style.display !== 'inline' && style.display !== 'contents' && element instanceof view.HTMLElement && !words.includes('shell')) {
+      const box = element.getBoundingClientRect();
+      if (box.width > 1 || box.height > 1) {
+        const margin = style.overflowY === 'clip' ? Number.parseFloat(style.overflowClipMargin) || 0 : 0;
+        const split = words.includes('split');
+        const top = split && !words.includes('start') ? -Infinity : box.top + Number.parseFloat(style.borderTopWidth) - margin;
+        const bottom = split && !words.includes('end') ? Infinity : box.bottom - Number.parseFloat(style.borderBottomWidth) + margin;
+        answer = { top: Math.max(answer.top, top), bottom: Math.min(answer.bottom, bottom) };
+      }
+    }
+    known.set(element, answer);
+    return answer;
+  };
+  return of;
+}
+
+/** Whether a box hides the whole line of `element`'s text that `rect` stands on. */
+export function hiddenLine(window: LineWindow, rect: DOMRect, element: Element): boolean {
+  const top = lineTop(rect.top, rect.height, element);
+  return top >= window.bottom - 0.01 || rect.bottom - (top - rect.top) <= window.top + 0.01;
+}
 
 /** The next box whose `overflow` binds this one: the parent, the containing block of an absolute box, nothing for a fixed one (CSS Overflow 3 §3). */
 export function above(element: Element): Element | null {
@@ -89,6 +135,7 @@ export function renderedTextNodes(strip: PageStrip, skip?: (node: Text) => boole
   const clips = strip.pages.map((page) => (page.flowBox ? { top: page.element.getBoundingClientRect().top, bottom: page.flowBox.getBoundingClientRect().bottom } : null));
   const out: RenderedText[] = [];
   const outside = new Map<Element, boolean>();
+  const windowOf = lineWindows(container);
   const walker = doc.createTreeWalker(container, NodeFilter.SHOW_TEXT);
   const range = doc.createRange();
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -105,8 +152,18 @@ export function renderedTextNodes(strip: PageStrip, skip?: (node: Text) => boole
     const sliceTop = clip ? parent.closest('[data-beltype~="shell"]')?.getBoundingClientRect().top : undefined;
     range.selectNodeContents(text);
     const rects = [...range.getClientRects()];
-    if (!rects.some((rect) => rect.width > 0 && rect.height > 0 && (!clip || inClip(clip, rect, parent)))) continue;
-    out.push({ node: text, parent, page, clip: clip && sliceTop !== undefined ? { ...clip, sliceTop } : clip, rects });
+    const own: RenderedText['clip'] = clip && sliceTop !== undefined ? { ...clip, sliceTop } : clip;
+    const inPage = (rect: DOMRect) => !own || inClip(own, rect, parent);
+    // Hidden text past the cut counts here only where its box ends on this page, so that of several copies one does.
+    const presented = (rect: DOMRect) => {
+      if (inPage(rect)) return true;
+      const shown = windowOf(parent);
+      if (!hiddenLine(shown, rect, parent)) return false;
+      return lineTop(rect.top, rect.height, parent) >= shown.bottom - 0.01 ? shown.bottom <= own!.bottom + 0.01 : shown.top >= (own!.sliceTop ?? own!.top) - 0.01;
+    };
+    const boxed = rects.filter((rect) => rect.width > 0 && rect.height > 0);
+    if (!boxed.some(presented)) continue;
+    out.push({ node: text, parent, page, clip: own, rects, presented, offPage: !boxed.some(inPage) });
   }
   return out;
 }
@@ -117,7 +174,7 @@ export function renderedTextNodes(strip: PageStrip, skip?: (node: Text) => boole
  * @param claimed - What the blocks' own walks reached (`MeasureResult.claimed`).
  */
 export function unclaimedText(claimed: Set<Text>, strip: PageStrip): { node: Text; parent: Element; }[] {
-  return renderedTextNodes(strip, (node) => claimed.has(node)).map(({ node, parent }) => ({ node, parent }));
+  return renderedTextNodes(strip, (node) => claimed.has(node)).filter(({ offPage }) => !offPage).map(({ node, parent }) => ({ node, parent }));
 }
 
 /**

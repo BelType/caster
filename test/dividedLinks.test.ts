@@ -1,14 +1,10 @@
 /** A link into or across a divided block lands where its target is first shown and is live on every page it stands on. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRef } from 'pdf-lib';
 import { SMALL_PAGE, cutAndPrint } from './cut.ts';
 import { structureOf } from './structureOf.ts';
-import type { Printed } from './cut.ts';
+import { failures } from './verapdf.ts';
 
 const lines = (n: number) => Array.from({ length: n }, (_, i) => `<p>t${i + 1}</p>`).join('');
 const words = Array.from({ length: 40 }, (_, i) => `word${i}`).join(' ');
@@ -28,15 +24,6 @@ async function linkElements(bytes: Uint8Array): Promise<string[]> {
   };
   walk(pdf.catalog.lookup(PDFName.of('StructTreeRoot'), PDFDict));
   return out;
-}
-
-/** The rules veraPDF fails, or nothing where it is not on the path. */
-function failures(printed: Printed, flavour: string): string[] {
-  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'caster-links-')), 'x.pdf');
-  fs.writeFileSync(file, printed.bytes!);
-  const run = spawnSync('verapdf', ['--flavour', flavour, '--format', 'json', file], { encoding: 'utf8', maxBuffer: 1 << 28 });
-  if (run.error || !run.stdout) return [];
-  return JSON.parse(run.stdout).report.jobs[0].validationResult[0].details.ruleSummaries.map((r: { clause: string; description: string }) => `${r.clause} ${r.description}`);
 }
 
 test('a link to a heading inside a divided section lands on the heading', async () => {

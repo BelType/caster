@@ -29,6 +29,7 @@ import { SHAPE_ATTRIBUTE } from '../vectors/listMarkers.ts';
 import { assignHeaders, scopeNameOf } from './tableHeaders.ts';
 import { buildTableModel, isRepeated, regularityOf, TABLE_FRAGMENT_ATTRIBUTE } from './tableModel.ts';
 import { alphaField, alphaOf, domPathOf, pageRectOf } from '../measure/textMeasure.ts';
+import { hiddenLine, lineWindows } from '../measure/conservation.ts';
 import { UnknownElementError, CasterError } from '../errors.ts';
 
 import type { PaintRequest } from '../measure/textMeasure.ts';
@@ -431,6 +432,7 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
         { path: 'catalog', tag: langSource === 'container' ? container.tagName.toLowerCase() : 'html', lang, source: langSource },
     ];
     const outline: { path: string; level: number; title: string; }[] = [];
+    const headingElements: Map<string, Element> = new Map();
     /**
      * The `lang` an element declares itself, as structure-node attributes.
      *
@@ -539,7 +541,28 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
         range.selectNodeContents(element);
         return [...range.getClientRects()].some((r) => r.width > 0 && r.height > 0);
     };
-    const linkRects = (anchor: HTMLAnchorElement, ownerPath: string): WalkAnnot => {
+    const windowOf = lineWindows(container);
+    /** Whether every line of the element, on every page that holds it, is hidden by a box's `overflow`. */
+    const hiddenWhole = (element: Element): boolean => {
+        const range = document.createRange();
+        let lines = 0;
+        for (const instance of [element, ...(twinsOf.get(element) ?? [])]) {
+            const texts = document.createTreeWalker(instance, NodeFilter.SHOW_TEXT);
+            for (let text = texts.nextNode(); text; text = texts.nextNode()) {
+                const parent = text.parentElement as Element;
+                range.selectNodeContents(text);
+                for (const rect of /\S/u.test((text as Text).data) ? range.getClientRects() : []) {
+                    if (rect.width <= 0 || rect.height <= 0) continue;
+                    if (!hiddenLine(windowOf(parent), rect, parent)) return false;
+                    lines++;
+                }
+            }
+        }
+        return lines > 0;
+    };
+    const linkRects = (anchor: HTMLAnchorElement, ownerPath: string): WalkAnnot | null => {
+        // A link nobody sees is no annotation.
+        if (hiddenWhole(anchor)) return null;
         const range = document.createRange();
         range.selectNodeContents(anchor);
         // The anchor's own assigned page, not the band each line rect fell in (*a rectangle belongs to the page its node was assigned to*, S27). A link inside a straddling block's tail has line rectangles reaching into the pages below, and reading them by their own origins made an ordinary link look like one that crosses a page break.
@@ -576,6 +599,10 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
             internalTargets.push({ annot, target });
         }
         return annot;
+    };
+    const annotate = (anchor: HTMLAnchorElement, ownerPath: string) => {
+        const annot = linkRects(anchor, ownerPath);
+        if (annot) annots.push(annot);
     };
     /** Internal links whose destination is resolved once the whole tree exists. */
     const internalTargets: { annot: WalkAnnot; target: HTMLElement; }[] = [];
@@ -780,6 +807,7 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
     /** A heading at `level`, and its bookmark. */
     const visitAsHeading = (element: Element, parent: StructureNode, level: number) => {
         const self = noteLang(element, node(`H${level}`, parent, langAttrs(element)));
+        headingElements.set(self.path, element);
         headings.push({ path: self.path, level });
         outline.push({ path: self.path, level, title: (element.textContent ?? '').replace(/\s+/gu, ' ').trim() });
         ownerByElement.set(element, self.path);
@@ -1459,7 +1487,7 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
             ownerByElement.set(element, self.path);
             blockIfDisplayed(element, self);
             // An anchor the engine rendered on no page has no rectangles at all, so there is nothing to annotate here (*the engine stopped showing the original*, S47). The `Link` node stands; the annotation is re-homed onto the fragment that renders it at the end of the walk, and an anchor no fragment renders on the page its block begins on is dropped — which is exactly what the page's own clip did to it before the first fragment was constructed.
-            if (!options.renders || options.renders(element)) annots.push(linkRects((element as HTMLAnchorElement), self.path));
+            if (!options.renders || options.renders(element)) annotate(element as HTMLAnchorElement, self.path);
             else unrenderedAnchors.push({ element: (element as HTMLAnchorElement), path: self.path });
             for (const child of element.children)
                 visit(child, self);
@@ -1614,19 +1642,20 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
         // A link is live on every page it crosses: each fragment that shows some of it is annotated, all under the one element.
         for (const { element, path } of unrenderedAnchors) {
             for (const twin of twinsOf.get(element) ?? [])
-                if (shows(twin)) annots.push(linkRects((twin as HTMLAnchorElement), path));
+                if (shows(twin)) annotate(twin as HTMLAnchorElement, path);
         }
     }
     // Every internal destination, resolved now that every element exists: the nearest structure element at or above the target, because a link that points at a styling `div` still has to land somewhere a reader can name.
     for (const { annot, target } of internalTargets) {
+        // A target hidden whole gives its place to the nearest box around it that shows something.
+        let place: Element = target;
+        while (place !== container && place.parentElement && hiddenWhole(place)) place = place.parentElement;
         // A target no page shows has no rectangle: its page and corner are those of the first fragment that has one.
-        if (!target.getClientRects().length) {
-            const shown = (twinsOf.get(target) ?? []).find((twin) => twin.getClientRects().length > 0);
-            if (shown) Object.assign(annot.dest as object, destinationOf(shown));
-        }
+        const shown = [place, ...(twinsOf.get(place) ?? [])].find((instance) => instance.getClientRects().length > 0);
+        if (shown && shown !== target) Object.assign(annot.dest as object, destinationOf(shown));
         let path = '';
         let fallback = false;
-        let node: Element|null = target;
+        let node: Element|null = place;
         for (; node && node !== container.parentElement; node = node.parentElement) {
             const found = structPathByElement.get(node);
             if (found !== undefined) {
@@ -1658,6 +1687,13 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
             throw new CasterError(`caster: heading level jumps from H${headings[i - 1].level} to H${h.level} at ${h.path}`);
         }
     });
+    // A heading hidden whole gets no bookmark and leaves the report's list; the levels above were checked over all of them.
+    const hidden = new Set([...headingElements].filter(([, element]) => hiddenWhole(element)).map(([path]) => path));
+    for (const list of [headings, outline]) {
+        const seen = list.filter((heading) => !hidden.has(heading.path));
+        list.length = 0;
+        for (const heading of seen) list.push(heading);
+    }
     /**
      * The owner key of text found directly inside `parent`: the nearest registered owner at or above it.
      *
