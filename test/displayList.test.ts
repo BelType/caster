@@ -190,6 +190,17 @@ function assertTreeIsWritten(name: string, list: DisplayList, tree: { elements: 
     obj.forEach((value, key) => { out[String(key)] = plainOf(value); });
     return out;
   };
+  // The stream a content item stands in, the page's or the group its `/Stm` names, opens that MCID, and the stream's parent tree array gives the element back.
+  const nums = doc.getTrailer().get('Root').get('StructTreeRoot').get('ParentTree').get('Nums');
+  const parentsOf = (key: number) => { for (let i = 0; i < nums.length; i += 2) if (nums.get(i).asNumber() === key) return nums.get(i + 1); throw new Error(`${name}: the parent tree has no key ${key}`); };
+  const bytesOf = (stream: mupdf.PDFObject) => Buffer.from(stream.readStream().asUint8Array()).toString('latin1');
+  const standsIn = (page: number, stm: mupdf.PDFObject, mcid: number, element: number, where: string) => {
+    const holder = stm.isNull() ? doc.findPage(page) : stm;
+    const contents = holder.get('Contents');
+    const content = !stm.isNull() ? bytesOf(stm) : contents.isArray() ? Array.from({ length: contents.length }, (_, i) => bytesOf(contents.get(i))).join('') : bytesOf(contents);
+    assert.match(content, new RegExp(`/MCID ${mcid}\\b`), `${where}: the stream opens MCID ${mcid}`);
+    assert.equal(parentsOf(holder.get('StructParents').asNumber()).get(mcid).asIndirect(), element, `${where}: the stream's parent tree names the element`);
+  };
   const objects: number[] = [];
   const visit = (index: number, obj: mupdf.PDFObject, parent: number) => {
     const element = tree.elements[index];
@@ -214,7 +225,9 @@ function assertTreeIsWritten(name: string, list: DisplayList, tree: { elements: 
       if (entry.isNumber()) {
         assert.equal(entry.asNumber(), mcid, `${where}: /K[${j}] the MCID`);
         assert.equal(obj.get('Pg').asIndirect(), pageRefs[child.page], `${where}: /Pg`);
+        standsIn(child.page, doc.newNull(), mcid!, obj.asIndirect(), `${where}: /K[${j}]`);
       } else {
+        standsIn(child.page, entry.get('Stm'), mcid!, obj.asIndirect(), `${where}: /K[${j}]`);
         assert.equal(entry.get('MCID').asNumber(), mcid, `${where}: /K[${j}] the /MCR's MCID`);
         assert.equal(entry.get('Pg').asIndirect(), pageRefs[child.page], `${where}: /K[${j}] the /MCR's page`);
       }

@@ -269,14 +269,49 @@ function vectorCmyk(item: VectorItem): boolean {
   return own || (item.softMask?.items.some(vectorCmyk) ?? false);
 }
 
+/** Whether an item puts a CMYK or a spot ink on the page, which decides the space a faded group over it is composited in. */
+export function itemCmyk(list: DisplayList, item: Item): boolean {
+  const story = list.writing.colour;
+  const inked = (fill: { ink?: unknown }) => story !== undefined && fill.ink !== undefined;
+  const seen = new Set<string>();
+  // As `vectorCmyk`, and through the forms an item names.
+  const node = (it: VectorItem): boolean => {
+    if (vectorCmyk(it)) return true;
+    if (it.kind === 'group') return it.items.some(node);
+    if (it.kind !== 'form' || seen.has(it.form)) return false;
+    seen.add(it.form);
+    return list.resources.forms[it.form]?.items.some(node) ?? false;
+  };
+  if (item.kind === 'text') return inked(item.fill) || (story?.blackText === '100k' && item.fill.rgb.every((c) => c === 0));
+  if (item.kind === 'shape' && 'rect' in item) return inked(item.fill);
+  if (item.kind === 'marks') return true;
+  if (item.kind === 'image') return imageCmyk(list, item.source);
+  if (item.kind === 'tag' || item.kind === 'link' || item.kind === 'fade' || (item.kind === 'raster' && item.table === 'emoji')) return false;
+  return node(item as VectorItem);
+}
+
 /** Every resource key a page item names, and each page's marked content opened and closed in turn. */
 function checkItems(list: DisplayList) {
   const { images, rasters, emoji } = list.resources;
   const seen = new Set<string>();
   list.pages.forEach((page, p) => {
     let open = -1;
+    const fades: number[] = [];
     page.items.forEach((item: Item, at) => {
       const where = `item ${at} of page ${p + 1}`;
+      if (item.kind === 'fade') {
+        if (open >= 0)
+          throw new CasterError(`caster: the fade at ${where} stands inside the marked content opened at item ${open}; a fade stands outside every tag pair`, { listItem: { page: p, item: at } });
+        if ('start' in item) {
+          const { opacity } = item.start;
+          if (!(typeof opacity === 'number' && opacity >= 0 && opacity < 1))
+            throw new CasterError(`caster: the fade at ${where} has opacity ${String(opacity)}; a fade's opacity is a number from 0 up to but not including 1`, { listItem: { page: p, item: at } });
+          fades.push(at);
+        } else if (fades.pop() === undefined) {
+          throw new CasterError(`caster: the fade end at ${where} closes nothing`, { listItem: { page: p, item: at } });
+        }
+        return;
+      }
       if (item.kind === 'image' && !images[item.source])
         throw new CasterError(`caster: the image at ${where} names source ${item.source}, which resources.images does not hold`, { listItem: { page: p, item: at } });
       if (item.kind === 'raster' && !(item.table === 'emoji' ? emoji : rasters)[item.source])
@@ -302,6 +337,9 @@ function checkItems(list: DisplayList) {
     });
     if (open >= 0)
       throw new CasterError(`caster: the marked content opened at item ${open} of page ${p + 1} is never closed`, { listItem: { page: p, item: open } });
+    const unclosed = fades.pop();
+    if (unclosed !== undefined)
+      throw new CasterError(`caster: the fade opened at item ${unclosed} of page ${p + 1} is never closed`, { listItem: { page: p, item: unclosed } });
   });
 }
 

@@ -183,7 +183,7 @@ function pageImages(page: mupdf.PDFObject): Map<string, string> {
 
 /** The names a stream's resources give (a page's or a Form XObject's), each mapped to what it names, the hash of its description: colour spaces, graphics states, shadings and patterns, and every XObject, an image as `image(…)` and a form as `form(…)` with the object itself, so a form's content can be read in its place. */
 type Names = { spaces: Map<string, string>; states: Map<string, string>; shadings: Map<string, string>; patterns: Map<string, string>; xobjects: Map<string, string>; forms: Map<string, mupdf.PDFObject> };
-function resourceNames(owner: mupdf.PDFObject): Names {
+function resourceNames(owner: mupdf.PDFObject, faces: Face[] | null = null): Names {
   const resources = owner.get('Resources');
   const of = (kind: string, label: string) => {
     const map = new Map<string, string>();
@@ -196,7 +196,7 @@ function resourceNames(owner: mupdf.PDFObject): Names {
   const dict = resources.isDictionary() ? resources.get('XObject') : resources;
   if (dict.isDictionary()) dict.forEach((obj, key) => {
     const form = obj.get('Subtype').asName() === 'Form';
-    xobjects.set(String(key), `${form ? 'form' : 'image'}(${sha(describe(obj)).slice(0, 12)})`);
+    xobjects.set(String(key), `${form ? 'form' : 'image'}(${sha(describe(obj, faces)).slice(0, 12)})`);
     if (form) forms.set(String(key), obj);
   });
   return { spaces: of('ColorSpace', 'space'), states: of('ExtGState', 'gstate'), shadings: of('Shading', 'shading'), patterns: of('Pattern', 'pattern'), xobjects, forms };
@@ -207,7 +207,7 @@ const sha = (data: Uint8Array | string) => crypto.createHash('sha256').update(da
 /**
  * One object as a reader sees it (an image XObject, a colour space, a graphics state, an output intent): every dictionary entry but `/Length`, resolved, with each stream as the hash of its bytes: a `/DCTDecode` stream's as written (a passthrough is the file itself), any other's inflated, and the `/SMask`, an `/ICCBased` profile and an `/Indexed` lookup the same way.
  */
-function describe(obj: mupdf.PDFObject): string {
+function describe(obj: mupdf.PDFObject, faces: Face[] | null = null): string {
   const plain = (o: mupdf.PDFObject): unknown => {
     if (o.isNull()) return null;
     if (o.isStream()) {
@@ -216,7 +216,7 @@ function describe(obj: mupdf.PDFObject): string {
       const form = o.get('Subtype').isName() && o.get('Subtype').asName() === 'Form';
       const entries: [string, unknown][] = [];
       o.forEach((value, key) => { if (String(key) !== 'Length' && !(form && String(key) === 'Resources')) entries.push([String(key), plain(value)]); });
-      const bytes = form ? sha(formContent(o).join('\n')) : sha(new Uint8Array((raw ? o.readRawStream() : o.readStream()).asUint8Array()));
+      const bytes = form ? sha(formContent(o, faces).join('\n')) : sha(new Uint8Array((raw ? o.readRawStream() : o.readStream()).asUint8Array()));
       return { ...Object.fromEntries(entries.sort(([a], [b]) => (a < b ? -1 : 1))), bytes };
     }
     if (o.isName()) return `/${o.asName()}`;
@@ -253,7 +253,7 @@ function compareImages(oracle: mupdf.PDFDocument, forme: mupdf.PDFDocument, reco
 
 /** A Form XObject's content as the content reader reads it, through its own resources, its own forms read in their place. */
 function formContent(form: mupdf.PDFObject, faces: Face[] | null = null): string[] {
-  return mapped(tokenise(new Uint8Array(form.readStream().asUint8Array())), pageFonts(form, faces), resourceNames(form), faces);
+  return mapped(tokenise(new Uint8Array(form.readStream().asUint8Array())), pageFonts(form, faces), resourceNames(form, faces), faces);
 }
 
 /** Glyph strings as the list's glyph ids, font names as their `/BaseFont`, every other resource name as what it names, a Form XObject's content read in its place after its `Do`, indented, and every token as text a reader can compare. */
@@ -308,7 +308,7 @@ function compareStreams(oracle: mupdf.PDFDocument, forme: mupdf.PDFDocument, rec
     const sides = [[oracle, null, records[0]], [forme, faces, records[1]]] as const;
     const [a, b] = sides.map(([doc, f, r]) => {
       const page = doc.findPage(p);
-      return mapped(only(tokenise(contentOf(page)), families, painted(r, p, page)), pageFonts(page, f), resourceNames(page), f);
+      return mapped(only(tokenise(contentOf(page)), families, painted(r, p, page)), pageFonts(page, f), resourceNames(page, f), f);
     });
     for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
       if (a[i] !== b[i]) return { first: `page ${p + 1}, operator ${i}: oracle ${JSON.stringify(a[i] ?? '(end)')}, forme ${JSON.stringify(b[i] ?? '(end)')}`, ops: count };
@@ -425,7 +425,8 @@ function treeOf(doc: mupdf.PDFDocument): string[] {
       if (kid.isNumber()) return `mcid ${kid.asNumber()}`;
       if (kid.isIndirect() && rank.has(kid.asIndirect())) return el(kid);
       const type = kid.get('Type').isNull() ? null : kid.get('Type').asName();
-      if (type === 'MCR') return `mcr ${kid.get('MCID').asNumber()} on ${page(kid.get('Pg'))}`;
+      // A group is named by its key in the parent tree.
+      if (type === 'MCR') return `mcr ${kid.get('MCID').asNumber()} on ${page(kid.get('Pg'))}${kid.get('Stm').isNull() ? '' : ` in the form keyed ${kid.get('Stm').get('StructParents').asNumber()}`}`;
       if (type === 'OBJR') return `objr ${kid.get('Obj').get('StructParent').asNumber()} on ${page(kid.get('Pg'))}`;
       return `? ${kid.toString()}`;
     });

@@ -303,6 +303,22 @@
      "3a6553362860271531bcfb1ce5bbcda73765ebc9267c25922bd0f985213054d1"
     ]
    }
+  },
+  {
+   "name": "fade",
+   "why": "faded pairs and an image's clips, on a list made by hand until a page writes them",
+   "sha256": "0dfa3be4bcbfccf00d5a1f5f5e1b22d36426adafcfc42ed5d73f7d9991535d19",
+   "bytes": 151325,
+   "by": "hand",
+   "list": {
+    "bytes": 5707,
+    "blobs": [
+     "0d19fed95fab5835ad6e85c857b6ac150cffcfeb83b75436f972300de6160697",
+     "38fe21b70996fca02d9b8c74f907e02e0fe346414ec74bf87ef5de5c981ffe79",
+     "8472fa1493a024b800b67dee9424835ec0c41ab79490200ae8ec4a689fd1b9a9",
+     "af4efe28f6d311799865f325ba39184a2e978b113ca74124d60af7de22b105f4"
+    ]
+   }
   }
  ]
 }

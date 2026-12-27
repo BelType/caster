@@ -294,7 +294,12 @@ export type Page = {
   items: Item[];
 };
 
-export type Item = GroupItem | TextItem | RectItem | PathItem | ImageItem | RasterItem | RasterFallbackItem | FormItem | MarksItem | LinkItem | TagItem;
+export type Item = GroupItem | TextItem | RectItem | PathItem | ImageItem | RasterItem | RasterFallbackItem | FormItem | MarksItem | LinkItem | TagItem | FadeItem;
+
+/** Everything up to its end is composited as one isolated group and painted at `opacity`, from 0 up to but not including 1. A pair stands outside every tag pair and may hold other pairs. Version 8, a new kind: a list with no faded element is unchanged. */
+export type FadeItem =
+  | { kind: 'fade', start: { opacity: number, path: string } }
+  | { kind: 'fade', end: true };
 
 /** One run on one line, placed: Typst's `Text` item with Caster's additions. Lengths are points and unrounded where the browser's pixels were multiplied by `PX_TO_PT`, and rounded to thousandths where the measurement's own `xToPt` and `yToPt` rounded them (the writer's arithmetic starts from the numbers it was always given). A glyph's advance stays in the font's units, because the writer divides by `upem` itself and `(advance / upem) * 1000` is not always `advance * 1000 / upem`. */
 export type TextItem = {
@@ -502,6 +507,8 @@ export type ImageItem = {
   source: number;
   /** The `cm` that puts the unit square on the painted rectangle, in page points. From `placement.cm`. */
   transform: Matrix;
+  /** Clips in force from the boxes around the picture and the edge of the page, applied in turn before `clip`. */
+  clips?: ClipPath[];
   /** The path the image is clipped to, in page points, non-zero. From `placement.clipPath`. */
   clip?: Path;
   /** From `placement.interpolate`. */

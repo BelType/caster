@@ -297,13 +297,19 @@ export class ColorResources {
   ensurePageResources(page: PDFPage) {
     const { PDFName } = capability('pdf');
     const resources = page.node.normalizedEntries().Resources;
+    resources.set(PDFName.of('ColorSpace'), this.colorSpaces());
+    for (const state of this.extGStates.values()) page.node.setExtGState(PDFName.of(state.resource), state.ref);
+  }
+
+  /** The `/ColorSpace` a page carries, and a faded group over it: `/DefaultRGB` and every separation allocated. */
+  colorSpaces(): PDFDict {
+    const { PDFName } = capability('pdf');
     const colorSpace = this.context.obj({});
     colorSpace.set(PDFName.of('DefaultRGB'), this.context.obj([PDFName.of('ICCBased'), this.srgbRef()]));
     for (const separation of this.separations.values()) {
       colorSpace.set(PDFName.of(separation.resource), separation.ref);
     }
-    resources.set(PDFName.of('ColorSpace'), colorSpace);
-    for (const state of this.extGStates.values()) page.node.setExtGState(PDFName.of(state.resource), state.ref);
+    return colorSpace;
   }
 
   /**

@@ -80,6 +80,7 @@ export function recordsOf(list: DisplayList, written: WriterRecords): ListRecord
   const streamOrder: string[] = [];
   list.pages.forEach(({ items }, page) => {
     for (const item of items) {
+      if (item.kind === 'fade') continue;
       if (item.kind === 'tag') {
         if ('start' in item && 'artifact' in item.start && item.start.path !== undefined) {
           const start = item.start;

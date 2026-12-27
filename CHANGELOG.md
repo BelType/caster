@@ -7,6 +7,7 @@
 - **An answer from the shared writer worker reaches only the request that asked for it** (specs/004-list-contract). The page took the next message on the port as its answer, so after a time-out the next print could receive the last one's file. Each request now brings its own port.
 - **A facsimile refuses what it cannot show** (specs/004-list-contract). Only a page's content and resources are copied, so a stamp, a filled form or a visible link vanished from the print and a layer switched off was printed. Both are refused by name. A link that paints nothing does not stop the print, and the report says the page's links do not work on the copy.
 - **One file under two addresses is one form** (specs/004-list-contract). Two facsimiles with the same bytes made the next one take a name already used, and a figure drew another file's page.
+- The display list takes a `fade` pair, everything up to its end composited as one isolated group at an opacity, and `clips` on an image item. The TypeScript writer writes both; the print does not ask for them yet, and forme writes them once its module is vendored here.
 
 ## 0.2.16 — 2026-12-21
 
