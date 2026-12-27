@@ -25,7 +25,7 @@ export interface Printed { bytes?: Buffer; report?: any; refused?: string }
 let shared: Promise<Browser>|undefined;
 after(async () => (await shared)?.close());
 
-async function inTab(head: string, body: string, print: (tab: Page) => Promise<{ base64?: string; report?: any; refused?: string }>): Promise<Printed> {
+export async function inTab(head: string, body: string, print: (tab: Page) => Promise<{ base64?: string; report?: any; refused?: string }>): Promise<Printed> {
   const engine = ciceroEngine.vendorAssets();
   const dirs: Record<string, string> = { ...engine.dirs, caster: path.join(PACKAGE, 'dist'), common: COMMON };
   const imports = Object.fromEntries(['errors', 'data-beltype', 'flags', 'mime'].map((m) => [`@beltype/common/${m}`, `/_beltype/common/${m}.js`]));

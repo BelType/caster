@@ -899,6 +899,10 @@ export function domOrderOf(container: HTMLElement, elements: Element[], presente
  * @throws {CasterError} Whatever the measurement cannot place, by name: no face in a family matches a run, a cluster no face in the stack covers (D2), a face that would need synthesis, a word or colour cluster with no rectangle, a colour cluster on no line, letter-spaced segments that disagree on the trailing spacing, an image with no intrinsic size, an SVG `<text>` whose characters do not count out, an unsupported `text-transform`.
  */
 export function measureText(container: HTMLElement, table: FaceDescriptor[], options: MeasureOptions = {}): MeasureResult {
+    // What a print remembers by family name or URL is that print's: a second one in the same page may find another file behind the same name (spec 003, requirement 18).
+    ascentCache.clear();
+    spaceCache.clear();
+    SMALL_CAPS_OF.clear();
     const containerRect = container.getBoundingClientRect();
     const blocks = options.blocks ?? defaultBlocks(container);
     const describe = options.describe ?? defaultDescribe;
