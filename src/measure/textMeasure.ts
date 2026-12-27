@@ -18,7 +18,7 @@
 import { shapeWord, upemOf } from '../fonts/hbShaper.ts';
 import { instanceKeyOf, shaperVariations } from '../fonts/axisMap.ts';
 import { COLUMN_WIDTH_PX } from '../coordinates/units.ts';
-import { matchFace, requestFor, resolveWord } from '../fonts/fontResolve.ts';
+import { inRange, matchFace, matchFaces, requestFor, resolveWord } from '../fonts/fontResolve.ts';
 import { apply, mul } from '../coordinates/matrix.ts';
 import { placeImage } from '../images/imagePlace.ts';
 import { activeFrame, toLocal, toLocalOn, toLocalY } from '../coordinates/frame.ts';
@@ -952,23 +952,41 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
         if (path === undefined) { path = domPathOf((element as HTMLElement), container); pathCache.set(element, path); }
         return path;
     };
+    /** Every face of an element's matched family, asked once per element. */
+    const facesMemo = new Map<Element, FaceMatch[]>();
+    /** Whether `primary` is the face of its composite family for every character of `text` (CSS Fonts 4, *composite faces*: the last declared that holds it). */
+    const holds = (primary: FaceMatch, parent: Element, request: FaceRequest, text: string): boolean => {
+        let faces = facesMemo.get(parent);
+        if (!faces) facesMemo.set(parent, faces = matchFaces(table, primary.face.family, request));
+        if (!primary.face.unicodeRange && faces[0]?.face === primary.face) return true;
+        for (const ch of text) if (faces.find((m) => inRange(m.face.unicodeRange, ch.codePointAt(0) as number))?.face !== primary.face) return false;
+        return true;
+    };
+    /** `resolveWord` shapes cluster by cluster, and a split family sends every mixed word through it: one answer per request and word. */
+    const resolvedMemo = new Map<string, ReturnType<typeof resolveWord>>();
+    const resolvedOf = (text: string, request: FaceRequest, sizePx: number) => {
+        const key = `${request.families.join()}\n${request.weight} ${request.style} ${request.stretch} ${request.synthesis.weight} ${request.synthesis.style}\n${text}`;
+        let resolved = resolvedMemo.get(key);
+        if (!resolved) resolvedMemo.set(key, resolved = resolveWord(text, request, table, sizePx));
+        return resolved;
+    };
     /**
      * CSS font fallback, per grapheme cluster, and only where it is needed (*BelType ships faces of its own, and WOFF2 is decoded*, S46).
      *
      * @remarks
-     * The gate is the shape itself, and that is what keeps this free. `resolveWord` asks the shaper about every cluster separately, which is the right question and the wrong cost to pay on every word of a 130-page document. So the primary face shapes the whole word once — the same call the segment below makes anyway, one font object already cached — and a word with no `.notdef` in it is one part, the primary's, which is byte-for-byte what this loop did before. Only a word that actually fell through goes down the walk. That is also exactly Blink's own rule: fallback happens on a missing glyph, never speculatively.
+     * Two gates, and they are what keeps this free. A family split by `unicode-range` is one composite face, so a word stays whole only where the element's first available face is the one that holds each of its characters; a family of one unranged face answers that without looking. Then the shape itself. `resolveWord` asks the shaper about every cluster separately, which is the right question and the wrong cost to pay on every word of a 130-page document. So the primary face shapes the whole word once — the same call the segment below makes anyway, one font object already cached — and a word with no `.notdef` in it is one part, the primary's, which is byte-for-byte what this loop did before. Only a word that actually fell through goes down the walk. That is also exactly Blink's own rule: fallback happens on a missing glyph, never speculatively.
      *
      * A run the walk could not place is D2's refusal, raised here rather than three modules later at `buildToUnicode`, because here the element and the cluster are both in hand and there the file is already half written.
      */
     const fallbackParts = (part: { start: number; end: number; emoji: boolean; text: string; }, parent: Element, request: FaceRequest, primary: FaceMatch, primaryCoords: Coords, sizePx: number, features: string[]) => {
         const whole = [{ ...part, match: primary, coords: primaryCoords }];
         if (part.text === '') return whole;
-        if (!shapeWord(primary.face.url, part.text, sizePx, features, undefined, shaperVariations(primaryCoords)).gids.includes(0)) return whole;
-        const resolved = resolveWord(part.text, request, table, sizePx);
+        if (holds(primary, parent, request, part.text) && !shapeWord(primary.face.url, part.text, sizePx, features, undefined, shaperVariations(primaryCoords)).gids.includes(0)) return whole;
+        const resolved = resolvedOf(part.text, request, sizePx);
         return resolved.runs.map((run) => {
-            const descriptor = run.face === null ? null : table.find((d) => d.id === run.face);
-            if (descriptor) options.passedOver?.(parent, request, descriptor.family);
-            const match = descriptor ? matchFace(table, descriptor.family, request) : null;
+            // The face the walk chose, never one looked up again by family name: several faces share a name where `unicode-range` splits a family.
+            const match = run.match;
+            if (match) options.passedOver?.(parent, request, match.face.family);
             if (!match) {
                 const clusters = [...run.text].map((ch) => 'U+' + ((ch.codePointAt(0) as number)).toString(16).toUpperCase().padStart(4, '0')).join(' ');
                 throw new CasterError(`caster: no face in ${JSON.stringify(request.families.join(', '))} covers ${JSON.stringify(run.text)} (${clusters}) at ${pathOf(parent)} — the printer embeds font PROGRAMS, so every cluster has to reach a family the document declares an @font-face for, and this stack fell through to the generic. ${resolved.errors.map((e) => e.reason).join('; ')}`, { element: pathOf(parent) });
@@ -1245,6 +1263,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
             coordsOf,
             domIndex: (domIndexOf.get(request.element) as number),
             note,
+            fallbackParts,
         });
     }
     const vectors: MeasuredVector[] = vectorRequests.map((request) => ({
@@ -1491,7 +1510,7 @@ export function svgWords(element: SVGTextContentElement, rendered: string): { st
  *
  * @throws {CasterError} The rendered character count disagrees with `getNumberOfChars()`, or no face in the family matches.
  */
-function measureSvgText(request: SvgTextRequest, ctx: { claimed: Set<Text>; container: HTMLElement; containerRect: DOMRect; table: FaceDescriptor[]; paragraphs: MeasuredParagraph[]; segments: MeasuredSegment[]; usedInstances: Map<string,{ instanceKey: string; faceId: string; url: string; coords: Coords; }>; familyOf: (parent: Element,request: FaceRequest) => string; coordsOf: (parent: Element,face: FaceDescriptor) => Coords; domIndex: number; note: Note; }) {
+function measureSvgText(request: SvgTextRequest, ctx: { claimed: Set<Text>; container: HTMLElement; containerRect: DOMRect; table: FaceDescriptor[]; paragraphs: MeasuredParagraph[]; segments: MeasuredSegment[]; usedInstances: Map<string,{ instanceKey: string; faceId: string; url: string; coords: Coords; }>; familyOf: (parent: Element,request: FaceRequest) => string; coordsOf: (parent: Element,face: FaceDescriptor) => Coords; domIndex: number; note: Note; fallbackParts: (part: { start: number; end: number; emoji: boolean; text: string }, parent: Element, request: FaceRequest, primary: FaceMatch, primaryCoords: Coords, sizePx: number, features: string[]) => { start: number; end: number; text: string; match: FaceMatch; coords: Coords }[]; }) {
     const element = request.element;
     const rendered = (element.textContent ?? '').replace(/\s+/gu, ' ').trim();
     if (rendered === '')
@@ -1517,9 +1536,7 @@ function measureSvgText(request: SvgTextRequest, ctx: { claimed: Set<Text>; cont
         if (!match)
             throw new CasterError(`caster: no face in ${family} matched the <text> at ${request.domPath}`);
         const coords = ctx.coordsOf(owner, match.face);
-        const instanceKey = instanceKeyOf(match.face.id, coords);
-        ctx.usedInstances.set(instanceKey, { instanceKey, faceId: match.face.id, url: match.face.url, coords });
-        return { style: own, sizePx, letterSpacingPx, features, match, coords, instanceKey, upem: upemOf(match.face.url), key: `${instanceKey} ${sizePx} ${letterSpacingPx} ${features.join(',')}` };
+        return { style: own, sizePx, letterSpacingPx, features, request: faceRequest, match, coords, key: `${instanceKeyOf(match.face.id, coords)} ${sizePx} ${letterSpacingPx} ${features.join(',')}` };
     };
     const font = (owner: Element) => { let f = fonts.get(owner); if (!f) fonts.set(owner, f = fontOf(owner)); return f; };
     // The turn of the user space is the line's chain, as a rotated HTML line carries one: words are placed on the translated and scaled space (`placed`), unturned, and the chain `placed⁻¹ · toContainer` is the rotation about the user space's origin that the `cm` writes. A matrix with no turn leaves the chain the identity, and it is omitted.
@@ -1560,11 +1577,20 @@ function measureSvgText(request: SvgTextRequest, ctx: { claimed: Set<Text>; cont
         }
         out.push({ start: from, end: word.end, text: rendered.slice(from, word.end) });
         return out;
+    }).flatMap((word) => {
+        // …and divided by face as an HTML word is: by `unicode-range`, then by the glyphs a face has.
+        const owner = owners[word.start] ?? element;
+        const f = font(owner);
+        return ctx.fallbackParts({ ...word, emoji: false }, owner, f.request, f.match, f.coords, f.sizePx, f.features);
     });
     words.forEach((match2) => {
         const { start, end } = match2;
         const paint = getComputedStyle(owners[start] ?? element);
-        const { sizePx, letterSpacingPx, features, match, coords, instanceKey, upem, style: own } = font(owners[start] ?? element);
+        const { sizePx, letterSpacingPx, features, style: own } = font(owners[start] ?? element);
+        const { match, coords } = match2;
+        const instanceKey = instanceKeyOf(match.face.id, coords);
+        ctx.usedInstances.set(instanceKey, { instanceKey, faceId: match.face.id, url: match.face.url, coords });
+        const upem = upemOf(match.face.url);
         const first = element.getStartPositionOfChar(start);
         const last = element.getEndPositionOfChar(end - 1);
         // `getStartPositionOfChar` answers the alignment point, before `dominant-baseline` or `alignment-baseline` moved the glyphs; `getExtentOfChar` answers the moved cell, whose top is the alphabetic baseline less the ascent. Measured 2026-11-07 on Chromium: 16px sans-serif at y=100 starts at 100 under every baseline, its cell's top at 86 under `alphabetic`, 91 under `central`, 90.19 under `middle`. Mermaid centres every sequence-diagram label this way.

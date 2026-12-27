@@ -19,13 +19,13 @@ const COMMON = path.dirname(fileURLToPath(import.meta.resolve('@beltype/common/e
 export const SMALL_PAGE = '@font-face { font-family: F; src: url("/fixtures/specimen/fonts/CrimsonText-Regular.ttf"); } @page { size: 300px 260px; margin: 30px; } html { font: 16px/20px F; } body, p, h1, h2, ul, ol, dl, dd { margin: 0; }';
 
 /** What a print answered: the file and its report, or the sentence it was refused with. */
-export interface Printed { bytes?: Buffer; report?: any; refused?: string }
+export interface Printed { bytes?: Buffer; report?: any; refused?: string; /** What `beforePrint` answered. */ seen?: any }
 
 /** One browser for the prints of a test file, each in a context of its own: closing one is the slow part. */
 let shared: Promise<Browser>|undefined;
 after(async () => (await shared)?.close());
 
-export async function inTab(head: string, body: string, print: (tab: Page) => Promise<{ base64?: string; report?: any; refused?: string }>): Promise<Printed> {
+export async function inTab(head: string, body: string, print: (tab: Page) => Promise<{ base64?: string; report?: any; refused?: string; seen?: any }>): Promise<Printed> {
   const engine = ciceroEngine.vendorAssets();
   const dirs: Record<string, string> = { ...engine.dirs, caster: path.join(PACKAGE, 'dist'), common: COMMON };
   const imports = Object.fromEntries(['errors', 'data-beltype', 'flags', 'mime'].map((m) => [`@beltype/common/${m}`, `/_beltype/common/${m}.js`]));
@@ -61,7 +61,7 @@ export async function inTab(head: string, body: string, print: (tab: Page) => Pr
  *
  * @param css - The author's sheet; {@link SMALL_PAGE} is not added.
  * @param flags - `print()`'s flags; the writer is this run's unless one is named.
- * @param beforePrint - JavaScript run in the page after the cut and before Caster measures, to spoil what the engine presented.
+ * @param beforePrint - JavaScript run in the page after the cut and before Caster measures, to spoil what the engine presented or to read it: its value is `seen`.
  */
 export const cutAndPrint = (body: string, css: string, flags: Record<string, unknown> = {}, beforePrint = ''): Promise<Printed> =>
   inTab(`${ciceroEngine.headHtml('/')}<style>${css}</style>`, body, (tab) => tab.evaluate(async ({ flags, beforePrint }) => {
@@ -75,9 +75,9 @@ export const cutAndPrint = (body: string, css: string, flags: Record<string, unk
       await cicero.run({});
       await cicero.settled?.();
       await document.fonts.ready;
-      if (beforePrint) (0, eval)(beforePrint);
+      const seen = beforePrint ? (0, eval)(beforePrint) : undefined;
       const { bytes, report } = await caster.print({ document, created: '2026-12-27T00:00:00.000Z' }, flags);
-      return { base64: (bytes as Uint8Array & { toBase64(): string }).toBase64(), report: JSON.parse(JSON.stringify(report)) };
+      return { base64: (bytes as Uint8Array & { toBase64(): string }).toBase64(), report: JSON.parse(JSON.stringify(report)), seen };
     } catch (error) {
       return { refused: String((error as Error).message) };
     }
