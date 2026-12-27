@@ -10,6 +10,7 @@
  * @packageDocumentation
  */
 
+import { isCssColor, parseCssColor } from '../vectors/vector.ts';
 import { addWordTo, hasWordOn, posOf } from '@beltype/common/data-beltype';
 import { CasterError } from '../errors.ts';
 import { PX_TO_PT } from '../coordinates/units.ts';
@@ -822,16 +823,13 @@ function seatPageBox(box: HTMLElement, page: StripPage, strip: HTMLElement, marg
  * @remarks
  * Pure, and separated from the walk for exactly that: the compositing and the white rule are the part that can be wrong, and neither needs a browser to check.
  *
- * @param backgroundColor - A computed `rgb()` / `rgba()` — what `getComputedStyle` always answers with.
+ * @param backgroundColor - A computed colour, in any notation `getComputedStyle` answers with; a keyword or anything else is no ground.
  */
 export function groundOf(backgroundColor: string): [number,number,number]|null {
-  const match = /^rgba?\(([^)]+)\)$/.exec((backgroundColor ?? '').trim());
-  if (!match) return null;
-  // Both serialisations: Chromium answers `rgba(0, 0, 0, 0.5)` for a legacy declaration and `rgb(0 0 0 / 0.5)` for a modern one, so the separator is comma, slash or space alike.
-  const parts = match[1].trim().split(/[\s,/]+/).map((value) => Number.parseFloat(value));
-  const [r, g, b] = parts;
-  const alpha = parts.length > 3 && Number.isFinite(parts[3]) ? parts[3] : 1;
-  if (![r, g, b].every(Number.isFinite) || !(alpha > 0)) return null;
-  const over = ([r, g, b].map((c) => Math.round(c * alpha + 255 * (1 - alpha))) as [number, number, number]);
+  const text = (backgroundColor ?? '').trim();
+  if (!isCssColor(text)) return null;
+  const { rgb, alpha } = parseCssColor(text);
+  if (!(alpha > 0)) return null;
+  const over = (rgb.map((c) => Math.round(Math.round(c * 255) * alpha + 255 * (1 - alpha))) as [number, number, number]);
   return over[0] === 255 && over[1] === 255 && over[2] === 255 ? null : over;
 }

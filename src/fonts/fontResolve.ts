@@ -76,6 +76,8 @@ export type ResolvedRun = {
   synthesis: Synthesis|null;
   /** Variable-font axes the face was instanced at; empty for a static face. */
   axes: AxisSetting[];
+  /** The face the walk chose, for a caller that must not look it up again by family name; null with {@link face}. */
+  match: FaceMatch|null;
 };
 export type ResolveError = {
   code: ErrorCode;
@@ -170,8 +172,8 @@ function filterStretch(faces: FaceDescriptor[], desired: number): FaceDescriptor
         return exact;
     const below = faces.filter((f) => f.stretch[1] < desired).sort((a, b) => b.stretch[1] - a.stretch[1]);
     const above = faces.filter((f) => f.stretch[0] > desired).sort((a, b) => a.stretch[0] - b.stretch[0]);
-    const ordered = desired <= 100 ? [...below, ...above] : [...above, ...below];
-    return ordered.length > 0 ? [ordered[0]] : [];
+    const [nearest] = desired <= 100 ? [...below, ...above] : [...above, ...below];
+    return nearest ? faces.filter((f) => f.stretch[0] === nearest.stretch[0] && f.stretch[1] === nearest.stretch[1]) : [];
 }
 /** §5.2 step 2, font-style. The spec's oblique-angle ordering collapses to a preference list here because `host/fonts.js`'s descriptor table only ever emits the three keywords. */
 function filterStyle(faces: FaceDescriptor[], desired: FontStyle): FaceDescriptor[] {
@@ -211,28 +213,36 @@ function effectiveWeight(face: FaceDescriptor, desired: number): number {
 }
 /** Blink's slope for a style keyword: 0 upright, 14 for italic and oblique. */
 const slopeOf = (style: FontStyle) => (style === 'normal' ? 0 : ITALIC_SLOPE);
-/** CSS Fonts 4 §5.2 over one family. Returns the chosen face and whether Chromium would have to fake bold or italic on top of it. */
-export function matchFace(table: readonly FaceDescriptor[], family: string, request: FaceRequest): FaceMatch|undefined {
-    const candidates = table.filter(( f: FaceDescriptor) => f.family === family);
-    if (candidates.length === 0)
-        return undefined;
+/**
+ * CSS Fonts 4 §5.2 over one family: every face with the descriptors the match landed on, the last declared first, each with whether Chromium would have to fake bold or italic on top of it.
+ *
+ * @remarks
+ * Several such faces are one composite face (CSS Fonts 4, *composite faces*): `unicode-range` decides which of them paints a cluster, and where ranges overlap the last rule declared wins.
+ */
+export function matchFaces(table: readonly FaceDescriptor[], family: string, request: FaceRequest): FaceMatch[] {
+    const candidates = table.filter(( f: FaceDescriptor) => f.family === family).reverse();
     const byStretch = filterStretch(candidates, request.stretch);
     const byStyle = filterStyle(byStretch, request.style);
-    const face = filterWeight(byStyle, request.weight);
-    if (!face)
-        return undefined;
-    const variable = face.weight[0] !== face.weight[1];
+    const matched = filterWeight(byStyle, request.weight);
+    if (!matched)
+        return [];
+    const same = (a: [number,number], b: [number,number]) => a[0] === b[0] && a[1] === b[1];
     // Blink decides synthesis from the family's aggregate capabilities, not from the face the match landed on: CSSSegmentedFontFace::GetFontData tests `font_selection_capabilities_.weight.maximum < kBoldThreshold` over every face registered under the family name. A family holding a 700 upright and a 400 italic therefore synthesises nothing for `700 italic` — it paints the 400 italic at 400 — even though the matched face is well under the threshold. Deciding this per face would predict a fake bold that Chromium never applies.
     const familyMaxWeight = Math.max(...candidates.map((f) => f.weight[1]));
     const familyMaxSlope = Math.max(...candidates.map((f) => slopeOf(f.style)));
-    return {
+    return byStyle.filter((f) => same(f.weight, matched.weight) && same(f.stretch, matched.stretch)).map((face) => ({
         face,
-        axes: variable ? [{ tag: 'wght', value: effectiveWeight(face, request.weight) }] : [],
+        axes: face.weight[0] !== face.weight[1] ? [{ tag: 'wght', value: effectiveWeight(face, request.weight) }] : [],
         synthesis: {
             bold: request.synthesis.weight && familyMaxWeight < BOLD_THRESHOLD && request.weight >= BOLD_THRESHOLD,
             italic: request.synthesis.style && familyMaxSlope < ITALIC_SLOPE && slopeOf(request.style) >= ITALIC_SLOPE,
         },
-    };
+    }));
+}
+/** The browser's *first available font* of one family: the face of {@link matchFaces} whose range holds the space, or the first. */
+export function matchFace(table: readonly FaceDescriptor[], family: string, request: FaceRequest): FaceMatch|undefined {
+    const matches = matchFaces(table, family, request);
+    return matches.find((m) => inRange(m.face.unicodeRange, 0x20)) ?? matches[0];
 }
 // --- character fallback ----------------------------------------------------
 const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
@@ -249,7 +259,7 @@ function covers(match: FaceMatch, cluster: Cluster, sizePx: number): boolean {
             return false;
     return !shapeAt(match.face.url, match.axes, cluster.text, sizePx).gids.includes(0);
 }
-/** The family walk. Each family in turn takes every cluster still unassigned that its matched face can paint; a generic family name stops the walk and whatever is left becomes an `UnexportableFallback`. */
+/** The family walk. Each family in turn takes every cluster still unassigned that one of its matched faces can paint; a generic family name stops the walk and whatever is left becomes an `UnexportableFallback`. */
 export function resolveWord(text: string, request: FaceRequest, table: FaceDescriptor[], sizePx: number): ResolvedWord {
     const cells = clusters(text);
     const assigned: (FaceMatch|null)[] = cells.map(() => null);
@@ -267,12 +277,11 @@ export function resolveWord(text: string, request: FaceRequest, table: FaceDescr
             });
             return finish(text, cells, assigned, errors, sizePx);
         }
-        const match = matchFace(table, family, request);
-        if (!match)
-            continue;
-        for (let i = 0; i < cells.length; i++) {
-            if (assigned[i] === null && covers(match, cells[i], sizePx))
-                assigned[i] = match;
+        for (const match of matchFaces(table, family, request)) {
+            for (let i = 0; i < cells.length; i++) {
+                if (assigned[i] === null && covers(match, cells[i], sizePx))
+                    assigned[i] = match;
+            }
         }
     }
     const left = cells.filter((_, i) => assigned[i] === null);
@@ -308,6 +317,7 @@ function finish(text: string, cells: Cluster[], assigned: (FaceMatch|null)[], er
             widthPx: shaped?.widthPx ?? 0,
             synthesis: match ? match.synthesis : null,
             axes: match ? match.axes : [],
+            match,
         });
         i = j;
     }

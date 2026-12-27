@@ -19,6 +19,7 @@ import { buildToUnicode } from '../src/fonts/toUnicode.ts';
 import { sha256Hex, textColumns } from '../src/displayList/build.ts';
 import { sha256Bytes } from '../src/sha256.ts';
 import { matchFace } from '../src/fonts/fontResolve.ts';
+import { inPage } from './inPage.ts';
 import { programStats, sfntEntries } from '../src/fonts/fontProgram.ts';
 import { loadSubsetter, subsetFace } from '../src/fonts/hbSubset.ts';
 import { CasterError, FontUnavailableError } from '../src/errors.ts';
@@ -376,4 +377,27 @@ test('a face with no PostScript name is named Family-Style from its family and s
   // Codice 128, from the tester's report of 2026-11-03 (specimens, cases/font-senza-nome-postscript): the name table carries IDs 1 (Codice 128) and 2 (Regular) and no 6, and the print threw on the missing name.
   const descriptor = await descriptorOf(CODICE);
   assert.match(descriptor, /\/FontName \/Codice128-Regular\n/);
+});
+
+test('a family split by unicode-range is one composite face, and where ranges overlap the last declared wins', async () => {
+  const answer = await inPage<{ split: string[][]; overlap: string[][]; one: string[][]; space: string[] }>('fonts/fontResolve', `(async () => {
+    await (await import('/src/capabilities.js')).load(['harfbuzz']);
+    const url = '/fixtures/specimen/fonts/CrimsonText-Regular.ttf';
+    (await import('/src/fonts/hbShaper.js')).loadFont(url, new Uint8Array(await (await fetch(url)).arrayBuffer()));
+    const face = (id, range) => ({ id, family: 'Split', url, weight: [400, 400], style: 'normal', stretch: [100, 100], unicodeRange: m.parseUnicodeRange(range), platformFamily: 'Crimson Text' });
+    const request = { families: ['Split'], weight: 400, style: 'normal', stretch: 100, synthesis: { weight: true, style: true } };
+    const runs = (...table) => m.resolveWord('ABab', request, table, 16).runs.map((r) => [r.text, r.face]);
+    const first = (...table) => m.matchFace(table, 'Split', request).face.id;
+    return {
+      split: runs(face('low', 'U+0-60'), face('high', 'U+61-FFFF')),
+      overlap: runs(face('first', 'U+0-FFFF'), face('last', 'U+61-FFFF')),
+      one: runs(face('only', 'U+0-FFFF')),
+      space: [first(face('low', 'U+0-60'), face('high', 'U+61-FFFF')), first(face('high', 'U+61-FFFF'), face('low', 'U+0-60'))],
+    };
+  })()`);
+  assert.deepEqual(answer.split, [['AB', 'low'], ['ab', 'high']]);
+  assert.deepEqual(answer.overlap, [['AB', 'first'], ['ab', 'last']]);
+  assert.deepEqual(answer.one, [['ABab', 'only']]);
+  // The first available font is the one that holds the space.
+  assert.deepEqual(answer.space, ['low', 'low']);
 });

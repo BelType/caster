@@ -533,6 +533,24 @@ export async function buildDisplayList(measurement: MeasureResult, walk: WalkRes
         if (bucket) bucket.push([annot, order]); else linksByPage.set(annot.page, [[annot, order]]);
     });
 
+    // What each page interleaves, in the interleaved order: asked of the whole list on every page, the cost grew with the square of the document.
+    const itemsByPage: Interleaved[][] = Array.from({ length: measurement.pageCount }, () => []);
+    const pagesOfParagraph: Map<number,Set<number>> = new Map();
+    for (const line of measurement.lines) {
+        const held = pagesOfParagraph.get(line.paragraph);
+        if (held) held.add(line.page); else pagesOfParagraph.set(line.paragraph, new Set([line.page]));
+    }
+    for (const item of interleaved) {
+        const own = item.paint ?? item.vector ?? item.image;
+        for (const page of own ? [own.page] : pagesOfParagraph.get(item.block as number) ?? [])
+            itemsByPage[page]?.push(item);
+    }
+    const emojiOfLine: Map<number,MeasuredEmoji[]> = new Map();
+    for (const cluster of measurement.emoji) {
+        const held = emojiOfLine.get(cluster.line);
+        if (held) held.push(cluster); else emojiOfLine.set(cluster.line, [cluster]);
+    }
+
     const pages: Page[] = [];
     // The content starts and the links, as the structure resolver reads them, beside the items it fills in.
     const contentRefs: ContentRef[] = [];
@@ -546,24 +564,18 @@ export async function buildDisplayList(measurement: MeasureResult, walk: WalkRes
     const vectorContext = { forms, copy, rasterKey };
     for (let page = 0; page < measurement.pageCount; page++) {
         const units: Unit[] = [];
-        for (const item of interleaved) {
+        for (const item of itemsByPage[page]) {
             const domRank = (domRankOf.get(item) as number);
             if (item.paint) {
-                const paint = item.paint;
-                if (paint.page === page)
-                    units.push({ kind: 'paint', owner: paint.path, paint, domRank });
+                units.push({ kind: 'paint', owner: item.paint.path, paint: item.paint, domRank });
                 continue;
             }
             if (item.vector) {
-                const vector = item.vector;
-                if (vector.page === page)
-                    units.push({ kind: 'vector', owner: vector.owner, vector, domRank });
+                units.push({ kind: 'vector', owner: item.vector.owner, vector: item.vector, domRank });
                 continue;
             }
             if (item.image) {
-                const image = item.image;
-                if (image.page === page)
-                    units.push({ kind: 'image', owner: image.path, image, domRank });
+                units.push({ kind: 'image', owner: item.image.path, image: item.image, domRank });
                 continue;
             }
             for (const lineIndex of linesByPageAndParagraph.get(`${page}:${item.block}`) ?? []) {
@@ -573,9 +585,7 @@ export async function buildDisplayList(measurement: MeasureResult, walk: WalkRes
                     x: Math.min(...run.segments.map((segment) => segment.xPx)),
                     unit: { kind: 'run', owner: run.owner, line, lineIndex, runInLine, domRank },
                 }));
-                for (const cluster of measurement.emoji) {
-                    if (cluster.line !== lineIndex)
-                        continue;
+                for (const cluster of emojiOfLine.get(lineIndex) ?? []) {
                     if (!inputs.emojiRasters?.has(cluster))
                         throw new CasterError(`caster: no raster for the colour cluster ${JSON.stringify(cluster.text)}`);
                     onLine.push({ x: cluster.xPx, unit: { kind: 'emoji', owner: cluster.owner, line, lineIndex, emoji: cluster, domRank } });
@@ -727,17 +737,18 @@ export async function buildDisplayList(measurement: MeasureResult, walk: WalkRes
             : [llx, lly, urx - llx, ury - lly];
     }
 
+    // The first line of each path. Every paragraph with the path, not the first: a block the cut fell inside is measured twice — once as the original, once as its continuation clone, both under the element the author wrote — and *a rectangle belongs to the page its node was assigned to* (S27) means the original may keep no line at all when the whole heading fell past the cut. Taking the first paragraph alone found no line and refused a heading the file paints perfectly well.
+    const firstLineOf: Map<string,MeasuredLine> = new Map();
+    for (const line of measurement.lines) {
+        const path = measurement.paragraphs[line.paragraph]?.path;
+        if (path !== undefined && !firstLineOf.has(path))
+            firstLineOf.set(path, line);
+    }
     /** The top of a heading on its page, in points; the `y` of its destination. */
     const headingTopPt = (path: string): { page: number; topPt: number; }|null => {
-        // Every paragraph with this path, not the first. A block the cut fell inside is measured twice — once as the original, once as its continuation clone, both under the element the author wrote — and *a rectangle belongs to the page its node was assigned to* (S27) means the original may keep no line at all when the whole heading fell past the cut. Taking the first index alone found an empty line list and refused a heading the file paints perfectly well.
-        const indexes = new Set<any>();
-        measurement.paragraphs.forEach((p, i) => { if (p.path === path) indexes.add(i); });
-        if (indexes.size === 0)
+        const first = firstLineOf.get(path);
+        if (!first)
             return null;
-        const lines = measurement.lines.filter((line) => indexes.has(line.paragraph));
-        if (lines.length === 0)
-            return null;
-        const first = lines[0];
         const tops = first.runs.flatMap((run) => run.segments.map((segment) => segment.topPx));
         if (tops.length === 0)
             return null;

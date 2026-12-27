@@ -24,7 +24,7 @@ import { pageGeometryFor } from '../coordinates/pageGeometry.ts';
 import { clampRadii, cssShapePath, lengthPercentage, pathBounds, roundedRectPath, shapeTokens, transformPath } from './pathData.ts';
 import { domPathOf } from '../measure/textMeasure.ts';
 import { CasterError } from '../errors.ts';
-import { IDENTITY, blendName, emptyNodeCommon, pageOfElement, placeBox, parseCssColor } from './vector.ts';
+import { IDENTITY, blendName, emptyNodeCommon, pageOfElement, placeBox, isCssColor, parseCssColor } from './vector.ts';
 
 import type { StyledBorderRecord } from './borderStyles.ts';
 import type { Cmyk } from '../colour/colorHints.ts';
@@ -553,7 +553,7 @@ export function cssGradient(value: string, box: Box, toPage: Matrix, colorOf: St
   // radial
   const head = args[0] ?? '';
   const looksLikeStop =
-    parseCssColor.length >= 0 && /^(rgb|rgba|hsl|hsla|#|[a-z]+\s*$)/i.test(head) && !/\b(circle|ellipse|at|closest|farthest)\b/i.test(head);
+    (isCssColor(splitTopLevel(head, ' ')[0]) || /^[a-z]+\s*$/i.test(head)) && !/\b(circle|ellipse|at|closest|farthest)\b/i.test(head);
   const stopArgs = looksLikeStop ? args : args.slice(1);
   const headTokens = looksLikeStop ? [] : head.split(/\s+/).filter((t) => t !== '' && !/^at$/i.test(t));
   const shape = headTokens.some((t) => /^circle$/i.test(t)) ? 'circle' : 'ellipse';
@@ -1168,9 +1168,9 @@ function elementRaster(element: Element, style: CSSStyleDeclaration, border: Box
 export function parseBoxShadow(value: string): { color: string; dx: number; dy: number; blur: number; spread: number; inset: boolean; }|null {
   if (value === 'none') return null;
   const layer = splitTopLevel(value)[0];
-  const colourMatch = /(rgba?\([^)]*\)|#[0-9a-f]{3,8})/i.exec(layer);
-  const color = colourMatch ? colourMatch[1] : 'rgba(0, 0, 0, 0.4)';
-  const rest = layer.replace(colourMatch?.[1] ?? '', '');
+  const written = splitTopLevel(layer, ' ').find(isCssColor);
+  const color = written ?? 'rgba(0, 0, 0, 0.4)';
+  const rest = layer.replace(written ?? '', '');
   const inset = /(^|\s)inset(\s|$)/i.test(rest);
   const lengths = rest.match(/-?[\d.]+px/g)?.map(px) ?? [];
   if (lengths.length < 2) return null;
