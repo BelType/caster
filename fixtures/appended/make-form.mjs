@@ -1,5 +1,6 @@
 // The appended-document fixture (caster#23, `specs/001-appended-document/`): a small filled form written with pdf-lib, nothing third-party in it. Run: node make-form.mjs (from anywhere; writes beside itself, reproducibly — no dates).
 //   form.pdf  one tagged A5 page: a Document over an H1, a P and four Form elements, each owning its widget through an /OBJR; a flat ParentTree; /Lang it; /MarkInfo /Marked true. Four fields, filled: a text field, a comb text field of 5, a checkbox (on), an unsigned signature field; the first described by its /TU alone, the others' widgets by a /Contents. Every font Liberation Sans (OFL, from pdfjs-dist/standard_fonts), EMBEDDED whole, the values' appearances drawn in it.
+//   refs.pdf  form.pdf with what a graft must keep of the tree: the P names the H1 by /Ref, and the H1 holds an associated file (/AF) described by its /Desc, as a formula holds its MathML.
 // The refusals' variants are made from it by the tests, one change each (test/appended.test.ts); encryption reuses ../facsimile/encrypted.pdf.
 import { PDFDocument, PDFName, PDFOperator, PDFString, rgb } from 'pdf-lib';
 import * as fontkit from 'fontkit';
@@ -76,3 +77,10 @@ doc.catalog.set(PDFName.of('Lang'), PDFString.of('it'));
 
 writeFileSync(join(here, 'form.pdf'), await doc.save({ useObjectStreams: false, updateFieldAppearances: false }));
 console.log('wrote form.pdf');
+
+const source = ctx.register(ctx.stream('<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>x</mi></math>', { Type: 'EmbeddedFile', Subtype: 'application/mathml+xml' }));
+const attached = ctx.register(ctx.obj({ Type: 'Filespec', F: PDFString.of('title.mml'), UF: PDFString.of('title.mml'), Desc: PDFString.of('The heading as MathML'), AFRelationship: 'Supplement', EF: { F: source, UF: source } }));
+ctx.lookup(h1).set(PDFName.of('AF'), ctx.obj([attached]));
+ctx.lookup(p).set(PDFName.of('Ref'), ctx.obj([h1]));
+writeFileSync(join(here, 'refs.pdf'), await doc.save({ useObjectStreams: false, updateFieldAppearances: false }));
+console.log('wrote refs.pdf');
