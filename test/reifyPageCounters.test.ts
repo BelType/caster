@@ -176,3 +176,22 @@ test('a counter raised on a ::before is raised for what reads it later', async (
     .x::after { content: " " counter(s) " p" counter(page); }`);
   assert.deepEqual(pages, [['1 one', 'a 1 p1'], ['2 two', 'b 2 p2']]);
 });
+
+test('counters(page) in the flow waits for the pages', async () => {
+  const pages = await pageLines('<p class="x">a</p><p class="x next">b</p>', '.next { break-before: page; } .x::after { content: " " counters(page, "."); }');
+  assert.deepEqual(pages, [['a 1'], ['b 2']]);
+});
+
+test('a list marker that reads the page waits for the pages', async () => {
+  const pages = await pageLines(`<ol>${lines(12, 'w')}</ol>`, 'ol { margin: 0; padding-left: 40px; } li::marker { content: "p" counter(page) " "; }');
+  assert.deepEqual(pages.map((page) => page.join(' ').replace(/\s+/g, ' ')), [Array.from({ length: 10 }, (_, i) => `p1 w${i + 1}`).join(' '), 'p2 w11 p2 w12']);
+});
+
+test('a running footer that reads an author\'s counter alone waits for the pages', async () => {
+  const pages = await pageLines('<div class="f"></div><h2>one</h2><h2>two</h2><h2>three</h2>', `
+    body { counter-reset: al; } h2 { font: inherit; counter-increment: al; break-after: page; }
+    h2:last-of-type { break-after: auto; }
+    .f { position: running(f); } .f::after { content: "Annex " counter(al); }
+    @page { @bottom-center { content: element(f); font: 12px F; } }`);
+  assert.deepEqual(pages.map((page) => page.at(-1)), ['Annex 0', 'Annex 1', 'Annex 2']);
+});

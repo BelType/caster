@@ -15,7 +15,7 @@
  *
  * 3. **A pseudo that reads a value the engine has not delivered yet waits** (*a pseudo that reads a value the engine delivers is made real after the run*, DESIGN.md S79). Cicero rewrites `target-counter()`, `target-counters()` and `target-text()` into `var(--beltype-read-…, "")` and delivers the values while it runs, so before the run `getComputedStyle` answers the fallback: `"Figura " target-counter(…)` reads `"Figura "` and a lone `target-counter(…)` reads nothing, and a span frozen from either shows the screen's words with the screen's number missing. `reify(doc, { defer: true })` — the first moment's call — leaves such a pseudo native; the second moment, after the run, takes it with the values in. A pseudo is known to read one by asking the browser: every `--beltype-read-*` name the sheets mention is set to a sentinel on the element, and a pseudo whose computed `content` moves has no value of its own yet.
  *
- * The page's own two counters wait as well. `counter(page)` and `counter(pages)` have no value before the cut, so a span frozen from either says 0 on every page: a running footer "Pagina 2 di 3" printed "Pagina 0 di 0" (the tester's administrative documents, 2026-11-03). Such a pseudo is known by its `content` alone, which `getComputedStyle` answers in specified form. After the run, the walk follows the flat tree, as the browser counts: Cicero resets the two on the page host in the root's shadow, and a running element's copy and a fragment are slotted into the page.
+ * The page's own two counters wait as well, and so does any counter inside a running or fixed box, which the engine copies to many pages ({@link waitsForPage}; list markers included). `counter(page)` and `counter(pages)` have no value before the cut, so a span frozen from either says 0 on every page: a running footer "Pagina 2 di 3" printed "Pagina 0 di 0" (the tester's administrative documents, 2026-11-03). Such a pseudo is known by its `content` alone, which `getComputedStyle` answers in specified form. After the run, the walk follows the flat tree, as the browser counts: Cicero resets the two on the page host in the root's shadow, and a running element's copy and a fragment are slotted into the page.
  *
  * 4. **Idempotent.** An element already carrying a reified span (a `.marker` or `.caster-generated` child) or the suppress class reifies nothing twice, and a reified list item is `display: block` (by the class {@link BLOCK_CLASS}) and so no longer a list item; a second call over a prepared document answers with empty `markers` and `generated`. This is what a second moment costs: nothing. The second moment makes nothing real in an element the pages show nowhere, so a page kept between prints, prepared and cut again, copies no number frozen by the cut before (2026-11-08).
  *
@@ -117,7 +117,7 @@ export type Reification = {
   markers: ReifiedMarker[];
   generated: { element: string, pseudo: string, text: string }[];
   warnings: string[];
-  /** The pseudos left native because they read a value the engine has not delivered, as `element::pseudo`. */
+  /** The pseudos and markers left native because they read a value the engine has not delivered, as `element::pseudo`. */
   deferred: string[];
 };
 
@@ -196,7 +196,7 @@ export function reify(doc: Document, { defer = false }: { defer?: boolean; } = {
   /** An element's marker, its `::before` and its first letter: what stands before its children. */
   const open = (element: Element, style: CSSStyleDeclaration, depth: number) => {
     // `::marker` is the item's first box, so it goes first; then `::before`, then the children. The element's own counters have moved before any of the three reads them.
-    const marker = style.display === 'list-item' ? markerSpan(view, (element as HTMLElement), style, scopes, ordinalOf, out, writes, quotes, declared) : null;
+    const marker = style.display === 'list-item' ? markerSpan(view, (element as HTMLElement), style, scopes, ordinalOf, out, reads !== null, writes, quotes, declared) : null;
     const before = mayHold(pseudos, element) ? pseudoSpan(view, element, '::before', scopes, apply, depth + 1, out, reads, writes, quotes, declared) : null;
     if (before) writes.push(() => element.insertBefore(before, element.firstChild));
     if (marker) writes.push(() => element.insertBefore(marker, element.firstChild));
@@ -322,10 +322,11 @@ function mayHold(hosts: Set<Element>|null, element: Element) {
  * One list item's marker as a real span, or null where it paints nothing or was already made.
  *
  * @param style - The item's own computed style.
+ * @param defer - The first moment: a marker that waits for the pages is left native.
  * @param writes - Where the item's own write is queued.
  * @throws {CasterError} An `<li>`'s marker this printer cannot express; another list item's becomes a warning instead.
  */
-function markerSpan(view: Window, item: HTMLElement, style: CSSStyleDeclaration, scopes: Scope[], ordinalOf: (item: Element) => number, out: Reification, writes: (() => void)[], quotes: QuoteState, declared: DeclaredStyles): HTMLElement|null {
+function markerSpan(view: Window, item: HTMLElement, style: CSSStyleDeclaration, scopes: Scope[], ordinalOf: (item: Element) => number, out: Reification, defer: boolean, writes: (() => void)[], quotes: QuoteState, declared: DeclaredStyles): HTMLElement|null {
   if (item.querySelector(`:scope > .${MARKER_CLASS}`)) return null;
   const hangs = style.listStylePosition !== 'inside' && opensWithBlock(view, item);
   const parent = item.parentElement;
@@ -336,6 +337,11 @@ function markerSpan(view: Window, item: HTMLElement, style: CSSStyleDeclaration,
   const listStyle = list ? view.getComputedStyle(list).listStyleType : style.listStyleType;
   const markerStyle = view.getComputedStyle(item, '::marker');
   const content = markerStyle.content;
+  // A marker that waits stays the browser's own until the pages exist.
+  if (defer && waitsForPage(item, content)) {
+    out.deferred.push(`${domPathish(item)}::marker`);
+    return null;
+  }
   let text;
   let source;
   // `content: none` generates no marker box at all (css-lists-3), so Blink paints nothing and there is nothing to make: the item is reified like one whose text is empty (the sixth review of the Press round: a disc list with `::marker { content: none }` printed three bullets).
@@ -573,7 +579,7 @@ function pseudoSpan(view: Window, element: Element, which: '::before'|'::after',
   if (!content || content === 'none' || content === 'normal') return null;
   // The second moment leaves alone an element the pages show nowhere: it prints nothing, and a span frozen in it would be copied by the next cut, with this run's number in it, onto every page (a running element's original, which Cicero keeps hidden inside its block). `display: contents` has no box of its own but its pseudos do.
   if (!reads && !element.checkVisibility() && view.getComputedStyle(element).display !== 'contents') return null;
-  if (reads && (READS_PAGE.test(content) || (reads.length && waitsForReads(view, element, which, content, reads)))) {
+  if (reads && (waitsForPage(element, content) || (reads.length && waitsForReads(view, element, which, content, reads)))) {
     // Left native, it would count no depth now, and counted in the second moment it would stand at the depth of a walk that sees none of the quote marks before it.
     if (holdsQuote(content)) throw new CasterError(`caster: content on ${domPathish(element)}${which} holds a quote mark and also reads a value the engine has not delivered yet, so the quote's depth cannot be counted where the pseudo is made real. Either alone is one this printer can express.`, { element: domPathish(element) });
     out.deferred.push(`${domPathish(element)}${which}`);
@@ -695,8 +701,31 @@ export function pairsOf( value: string,  fallback: number = 0) {
   return out;
 }
 
+/** The custom property the host rewrites `position: running(name)` into, the name its value (Cicero's `gcpm-encoding.js`' `RUNNING_PROP`, restated for the reason the engine's words are; `test/data-beltype.test.ts` pins it). */
+export const RUNNING_PROPERTY = '--beltype-running';
+
+/**
+ * Whether the engine copies this element of an original per page rather than flowing it: a `position: fixed` box or a running element, read off the computed style as Cicero's `word-space.js`' `isFixedBox` reads it.
+ *
+ * @remarks
+ * Egildo's ruling of 2026-11-08: the engine's intake no longer lifts such a box out of the block it was written in, so the original holds it at any depth while the engine's word space never held it and no flow fragment does (`fragments.js`' `stripFixedBoxes`). Its words are printed on every page as chrome, from the per-page copies the adapter reads in the fixed slot and the margin cells, and are checked there; the pairing and the partition leave the subtree out of the original. An element that cannot be asked is no such box.
+ */
+export function isCopiedPerPage(element: Element): boolean {
+  const win = element.ownerDocument?.defaultView;
+  if (!win || !element.isConnected) return false;
+  const style = win.getComputedStyle(element);
+  return style.position === 'fixed' || style.getPropertyValue(RUNNING_PROPERTY).trim() !== '';
+}
+
 /** A `content` that reads the page's own counters, which no element has before the cut. */
-const READS_PAGE = /\bcounter\(\s*pages?\s*[,)]/;
+const READS_PAGE = /\bcounters?\(\s*pages?\s*[,)]/;
+
+/** Whether a generated text waits for the pages: it reads the page's counters, or any counter from inside a box the engine copies to many pages, where each copy reads its own page's. */
+function waitsForPage(element: Element, content: string): boolean {
+  if (READS_PAGE.test(content)) return true;
+  if (PAINTS_COUNTER.test(content)) for (let up: Element|null = element; up; up = up.parentElement) if (isCopiedPerPage(up)) return true;
+  return false;
+}
 
 /** An element's children in the flat tree: a shadow root's, a slot's assigned ones (its own where nothing is assigned), or its own. */
 function flatChildren(element: Element): Element[] {
