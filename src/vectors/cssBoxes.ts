@@ -23,6 +23,7 @@ import { PX_TO_PT } from '../coordinates/units.ts';
 import { pageGeometryFor } from '../coordinates/pageGeometry.ts';
 import { clampRadii, cssShapePath, lengthPercentage, pathBounds, roundedRectPath, shapeTokens, transformPath } from './pathData.ts';
 import { domPathOf } from '../measure/textMeasure.ts';
+import { above } from '../measure/conservation.ts';
 import { CasterError } from '../errors.ts';
 import { IDENTITY, blendName, emptyNodeCommon, pageOfElement, placeBox, isCssColor, parseCssColor } from './vector.ts';
 
@@ -955,8 +956,8 @@ const ZERO_RADII: Radii = [[0, 0], [0, 0], [0, 0], [0, 0]];
 /** How far past the page an axis that does not clip reaches, in px: an unbounded edge PDF can hold, ten thousand pixels beyond any box a page has. */
 const UNBOUNDED_PX = 10000;
 
-/** Whether an `overflow-x` or `overflow-y` value clips the box's content, which `hidden` and `clip` both do (CSS Overflow 3 §3). */
-const clipsOverflow = (value: string): boolean => value === 'hidden' || value === 'clip';
+/** Whether an `overflow-x` or `overflow-y` value clips the box's content, which every value but `visible` does (CSS Overflow 3 §3): paper does not scroll, so a scroll box shows what it shows before anybody scrolls it. */
+const clipsOverflow = (value: string): boolean => value !== 'visible';
 
 /**
  * The rectangle a CSS 2 `clip: rect()` cuts the element and its descendants to, in the border box's own space, or `null` when nothing is cut.
@@ -990,11 +991,20 @@ export function textClips(parent: Element, container: HTMLElement, containerRect
  * Every clip an ancestor imposes on the element, outermost first.
  *
  * @remarks
- * `overflow: hidden` and `overflow: clip` clip to the padding box, rounded when the ancestor has radii, which is the rule CSS Overflow 3 states and is what makes a child inside a rounded card stop at the curve rather than at the corner. An absolutely positioned ancestor's `clip: rect()` clips too, which is how a visually hidden heading stays hidden.
+ * An `overflow` other than `visible` binds only what the box is a containing block of. It clips to the padding box, rounded when the ancestor has radii, which is the rule CSS Overflow 3 states and is what makes a child inside a rounded card stop at the curve rather than at the corner. An absolutely positioned ancestor's `clip: rect()` clips too, which is how a visually hidden heading stays hidden.
  */
 function ancestorClips(element: Element, container: HTMLElement, containerRect: DOMRect, page: number, domPath: string, chains: ChainContext, chainCm: Matrix|null, inclusive = false): ClipSpec[] {
   const clips: ClipSpec[] = [];
   const intoElementSpace = chainCm ? invert(chainCm) : IDENTITY;
+  let bound: Set<Element> | undefined;
+  /** Whether the node's `overflow` binds the element. A transformed box is a containing block, which the neutralised tree no longer shows. */
+  const binds = (node: Element): boolean => {
+    if (!bound) {
+      bound = new Set();
+      for (let up = inclusive ? element : above(element); up; up = above(up)) bound.add(up);
+    }
+    return bound.has(node) || chains.transformOf(node) !== 'none';
+  };
   for (let node: HTMLElement|null = inclusive ? element as HTMLElement : element.parentElement; node && node !== container.parentElement; node = node.parentElement) {
     const style = getComputedStyle(node);
     // This loop runs for every line and every box, up through every ancestor, and almost no ancestor clips, so one that clips nothing is left before its box, chain, radii and widths are worked out. Measured 2026-11-07 on the bolletta: about 20 ms of a 61-day bill's print (codeberg.org/BelType/cli issue 2).
@@ -1026,7 +1036,7 @@ function ancestorClips(element: Element, container: HTMLElement, containerRect: 
     // `overflow` does not apply to a non-replaced inline box, whatever its computed value says.
     const clipX = clipsOverflow(style.overflowX);
     const clipY = clipsOverflow(style.overflowY);
-    if ((clipX || clipY) && style.display !== 'inline') {
+    if ((clipX || clipY) && style.display !== 'inline' && binds(node)) {
       const inner = insetBox(box, radii, widths[0], widths[1], widths[2], widths[3]);
       // `hidden` on one axis computes the other to `auto`, so both clip; `clip` leaves a `visible` axis visible, and that axis is unbounded (CSS Overflow 3 §3). A one-axis clip is a rectangle.
       let edge = clipX && clipY ? inner : { box: { ...inner.box }, radii: ZERO_RADII };

@@ -51,8 +51,8 @@ type Entry = {
   node: StructureNode;
   kids: Entry[];
   contents: { page: number, item: number, seq: number }[];
-  /** The `order` of the link whose `/OBJR` it ends with; where one element owns two links, the later one, as the writer always kept it. */
-  objr?: number;
+  /** The `order` of each link whose `/OBJR` it ends with, one for each page a divided link stands on. */
+  objr: number[];
   index?: number;
   /** The earliest content anywhere under it, once asked. */
   seq?: number;
@@ -130,7 +130,7 @@ function writtenTypes(kept: Entry[]): Map<Entry, string> {
 export function resolveStructure(tree: StructureNode, contents: ContentRef[], links: LinkRef[], figureBoxes: Record<string, [number, number, number, number]>, headings: string[], pdf17 = false): ResolvedStructure {
   const byPath = new Map<string, Entry>();
   const attach = (node: StructureNode): Entry => {
-    const entry: Entry = { node, kids: node.kids.map(attach), contents: [] };
+    const entry: Entry = { node, kids: node.kids.map(attach), contents: [], objr: [] };
     byPath.set(node.path, entry);
     return entry;
   };
@@ -147,7 +147,7 @@ export function resolveStructure(tree: StructureNode, contents: ContentRef[], li
     const owner = byPath.get(links[at].owner);
     if (!owner)
       throw new CasterError(`caster: the link at ${links[at].owner} has no structure element`);
-    owner.objr = links[at].order;
+    owner.objr.push(links[at].order);
     linkOwners[at] = owner;
   }
   // E11 (`tables.md`): an empty `TD` is the one element that earns its place by existing. The rest of the rule is that of E5 (`structure-tree.md`): an element the engine painted nothing for is a hole in the reading order, not an element.
@@ -155,7 +155,7 @@ export function resolveStructure(tree: StructureNode, contents: ContentRef[], li
     entry.kids = entry.kids.filter(prune);
     if (keepWhenEmpty(entry.node.tag))
       return true;
-    return entry.contents.length > 0 || entry.objr !== undefined || entry.kids.length > 0;
+    return entry.contents.length > 0 || entry.objr.length > 0 || entry.kids.length > 0;
   };
   prune(root);
   // ISO 14289-1, 7.18.5: a link annotation is a `Link` element's, and veraPDF's PDF/UA-1 profile holds every annotation's parent to that type. So in a 1.7 file a `Reference` that owns a link keeps its name and holds one `Link`, which takes its content, its children and its annotation (S111).
@@ -163,11 +163,11 @@ export function resolveStructure(tree: StructureNode, contents: ContentRef[], li
   if (pdf17) {
     const split = (entry: Entry) => {
       entry.kids.forEach(split);
-      if (entry.node.tag !== 'Reference' || entry.objr === undefined) return;
+      if (entry.node.tag !== 'Reference' || entry.objr.length === 0) return;
       const inner: Entry = { node: { ...entry.node, tag: 'Link', path: `${entry.node.path}/Link[0]`, kids: [], attrs: {} }, kids: entry.kids, contents: entry.contents, objr: entry.objr };
       entry.kids = [inner];
       entry.contents = [];
-      delete entry.objr;
+      entry.objr = [];
       moved.set(entry, inner);
     };
     split(root);
@@ -216,7 +216,7 @@ export function resolveStructure(tree: StructureNode, contents: ContentRef[], li
     const ordered: { seq: number, child: StructChild }[] = [
       ...entry.contents.map((c) => ({ seq: c.seq, child: { page: c.page, item: c.item } })),
       ...kidOrder.map(({ kid, seq }) => ({ seq, child: kid.index as number })),
-      ...(entry.objr !== undefined ? [{ seq: NO_CONTENT, child: { link: entry.objr } }] : []),
+      ...entry.objr.map((link) => ({ seq: NO_CONTENT, child: { link } })),
     ].sort((a, b) => declared ? 0 : a.seq - b.seq);
     const { attrs, path } = entry.node;
     const type = written.get(entry) as string;

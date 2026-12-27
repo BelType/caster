@@ -234,7 +234,7 @@ export async function emitStructure(list, ...rest) { globalThis.__list = list; r
 const OBJECT = (style = '') => `<object type="application/pdf" data="/form.pdf" data-print="append"${style ? ` style="${style}"` : ''}><img alt="Modulo di prova"></object>`;
 
 /** Each page's HTML, as one host strip's pages, printed or set aside in the page. */
-async function inPage(pages: string[], run: 'print' | 'setAside', { standard = 'ua-2', rootLabel = '', parked = '', form = FORM as Uint8Array, writer = 'pdf-lib' } = {}): Promise<{ error?: string; element?: string; list?: any; same?: boolean; aside?: string[]; kept?: number; warnings?: string[]; bytes?: Uint8Array; appended?: any[] }> {
+async function inPage(pages: string[], run: 'print' | 'setAside', { standard = 'ua-2', rootLabel = '', parked = '', form = FORM as Uint8Array, writer = 'pdf-lib' } = {}): Promise<{ error?: string; element?: string; list?: any; same?: boolean; aside?: string[]; kept?: number; warnings?: string[]; bytes?: Uint8Array; appended?: any[]; counted?: number }> {
   const html = `<!doctype html><html lang="it"><head><meta charset="utf-8"><title>Relazione con modulo</title>
 <script type="importmap">${JSON.stringify({ imports: { ...Object.fromEntries(['errors', 'data-beltype', 'flags', 'mime'].map((m) => [`@beltype/common/${m}`, `/common/${m}.js`])), '/src/emit/structureEmit.js': '/capture-emit.js' } })}</script>
 <style>@font-face { font-family: "Crimson Pro"; src: url("/fonts/CrimsonPro-Variable.ttf"); font-weight: 200 900; }
@@ -284,7 +284,7 @@ ${rootLabel ? `:root { --pdf-page-label: ${rootLabel}; }` : ''}</style></head>
         const out = await caster.print({ document, created: '2026-12-16T10:20:30.456Z', strip: host }, { standard, writer });
         let latin1 = '';
         for (const byte of out.bytes as Uint8Array) latin1 += String.fromCharCode(byte);
-        return { warnings: out.report.warnings, appended: out.report.appended, base64: btoa(latin1) };
+        return { warnings: out.report.warnings, appended: out.report.appended, counted: out.report.timing.pages, base64: btoa(latin1) };
       } catch (e: any) {
         const list = (globalThis as any).__list;
         return { error: String(e.message), element: e.element, ...(list ? { list: JSON.parse(JSON.stringify({ ...list, resources: { ...list.resources, blobs: Object.keys(list.resources.blobs) } })) } : {}) };
@@ -400,6 +400,7 @@ async function grafted(t: { diagnostic: (message: string) => void }, form: Uint8
   const doc = await PDFDocument.load(bytes, { updateMetadata: false });
   const source = await PDFDocument.load(form, { updateMetadata: false });
   assert.equal(doc.getPageCount(), 2 + source.getPageCount());
+  assert.equal(seen.counted, doc.getPageCount(), 'the report counts the pages of the file, appended ones included');
   assert.deepEqual(await values(bytes), { ...await values(form), ...Object.fromEntries(unsigned.map((name) => [name, ''])) }, 'every field, with the value the source has (SC-002), a signed one unsigned');
   const checked = verdicts(bytes, standard === 'ua-1' ? 'ua1' : 'ua2');
   if (checked.qpdf === null) t.diagnostic('qpdf is not on the path');

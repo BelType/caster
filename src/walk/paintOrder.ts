@@ -114,6 +114,14 @@ function stackingReason(element: Element, style: CSSStyleDeclaration, isRoot: bo
         return `filter: ${style.filter}`;
     return '';
 }
+/** The container's children, those a page presents taking the places they hold in the light DOM in the order of `presented`. */
+export function presentedChildren(container: Element, presented: Element[]): Element[] {
+    const children = new Set(container.children);
+    const queue = presented.filter((el) => children.has(el));
+    const placed = new Set(queue);
+    return [...container.children].map((child) => (placed.has(child) ? queue.shift()! : child));
+}
+
 /**
  * The paint order of one container.
  *
@@ -125,10 +133,7 @@ function stackingReason(element: Element, style: CSSStyleDeclaration, isRoot: bo
  * @param presented - The strip's pages' flows, concatenated; an element that is no child of the container is passed over, so an engine whose pages are light DOM orders nothing.
  */
 export function paintOrderOf(container: HTMLElement, presented: Element[] = []): PaintOrder {
-    const children = new Set(container.children);
-    const queue = presented.filter((el) => children.has(el));
-    const placed = new Set(queue);
-    const top = [...container.children].map((child) => (placed.has(child) ? queue.shift()! : child));
+    const top = presentedChildren(container, presented);
     const contexts: StackingContextRecord[] = [];
     let treeCounter = 0;
     /**

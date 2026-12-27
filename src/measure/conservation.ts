@@ -27,13 +27,93 @@ export type RenderedText = {
   page: number;
   /** R5's clip in viewport space, the page box's top and the flow box's bottom (*R5's head is the page box and its foot is the cut*, S69); null for margin content and for an engine that moves its overflow instead of clipping it. */
   clip: { top: number, bottom: number, sliceTop?: number }|null;
-  /** The node's client rectangles, at least one of them inside `clip`. */
+  /** The node's client rectangles, at least one of them {@link RenderedText.presented}. */
   rects: DOMRect[];
+  /** Whether a line of this node is presented by this page: inside `clip`, or below it and hidden by a box that ends on this page, which no other page will show either. */
+  presented: (rect: DOMRect) => boolean;
+  /** No line of it is inside `clip`: it is here only as hidden text. */
+  offPage: boolean;
 };
 
-/** Whether a client rectangle is inside R5's clip: it overlaps the page box and the cut, and inside a painted slice it belongs to the page that holds its top, so a line the wrapper's top divides is on one page and not two (*the slice wrapper's clip*, S69). */
-export function inClip(clip: NonNullable<RenderedText['clip']>, rect: DOMRect): boolean {
-  return rect.bottom > clip.top && rect.top < clip.bottom && (clip.sliceTop === undefined || rect.top >= clip.sliceTop - 0.01);
+/** The top and bottom, in viewport space, that the boxes around an element leave to a line. */
+export type LineWindow = { top: number, bottom: number };
+
+/**
+ * The {@link LineWindow} of each element asked, kept: every `overflow-y` but `visible` narrows it to the padding box (CSS Overflow 3 §3).
+ *
+ * @remarks
+ * A slice wrapper does not narrow it, nor does a box of one pixel by one, which authors keep for a screen reader. A piece of a divided box does not narrow it at an edge the cut made, so nothing is hidden there without a word.
+ */
+export function lineWindows(container: Element): (element: Element) => LineWindow {
+  const view = container.ownerDocument.defaultView ?? window;
+  const known = new Map<Element, LineWindow>();
+  const open = { top: -Infinity, bottom: Infinity };
+  const of = (element: Element | null): LineWindow => {
+    if (!element || element === container || !container.contains(element)) return open;
+    let answer = known.get(element);
+    if (answer) return answer;
+    answer = of(above(element));
+    const style = view.getComputedStyle(element);
+    const words = (element.getAttribute('data-beltype') ?? '').split(/\s+/u);
+    if (style.overflowY !== 'visible' && style.display !== 'inline' && style.display !== 'contents' && element instanceof view.HTMLElement && !words.includes('shell')) {
+      const box = element.getBoundingClientRect();
+      if (box.width > 1 || box.height > 1) {
+        const margin = style.overflowY === 'clip' ? Number.parseFloat(style.overflowClipMargin) || 0 : 0;
+        const split = words.includes('split');
+        const top = split && !words.includes('start') ? -Infinity : box.top + Number.parseFloat(style.borderTopWidth) - margin;
+        const bottom = split && !words.includes('end') ? Infinity : box.bottom - Number.parseFloat(style.borderBottomWidth) + margin;
+        answer = { top: Math.max(answer.top, top), bottom: Math.min(answer.bottom, bottom) };
+      }
+    }
+    known.set(element, answer);
+    return answer;
+  };
+  return of;
+}
+
+/** Whether a box hides the whole line of `element`'s text that `rect` stands on. */
+export function hiddenLine(window: LineWindow, rect: DOMRect, element: Element): boolean {
+  const top = lineTop(rect.top, rect.height, element);
+  return top >= window.bottom - 0.01 || rect.bottom - (top - rect.top) <= window.top + 0.01;
+}
+
+/** The next box whose `overflow` binds this one: the parent, the containing block of an absolute box, nothing for a fixed one (CSS Overflow 3 §3). */
+export function above(element: Element): Element | null {
+  const view = element.ownerDocument.defaultView ?? window;
+  const { position } = view.getComputedStyle(element);
+  if (position === 'fixed') return null;
+  if (position !== 'absolute') return element.parentElement;
+  if ('offsetParent' in element) return (element as HTMLElement).offsetParent;
+  // An `<svg>` has no `offsetParent`.
+  let up = element.parentElement;
+  while (up && view.getComputedStyle(up).position === 'static') up = up.parentElement;
+  return up;
+}
+
+/** Whether the element is laid out outside the strip's flow, which the cut of a page does not bind: a box fixed to the page, or placed against a box above the flow. */
+export function outsideFlow(element: Element, container: Element, known: Map<Element, boolean> = new Map()): boolean {
+  if (element === container) return false;
+  let answer = known.get(element);
+  if (answer === undefined) {
+    const up = above(element);
+    answer = up === null || outsideFlow(up, container, known);
+    known.set(element, answer);
+  }
+  return answer;
+}
+
+/** The top of the line a text rectangle stands on. The letters' box is as tall as the font, and where that is more than the `line-height` it hangs over the line by half the difference on each side. */
+export function lineTop(top: number, height: number, element: Element): number {
+  // `normal` is not a number and changes nothing.
+  const lineHeight = Number.parseFloat((element.ownerDocument.defaultView ?? window).getComputedStyle(element).lineHeight);
+  // Blink places the box on whole pixels: 21 px on a line of 20 hang 1 px over its head, 19 px on a line of 18.67 none.
+  return top + (height > lineHeight ? Math.round((height - lineHeight) / 2 + 0.01) : 0);
+}
+
+/** Whether a client rectangle of `element`'s text is inside R5's clip: it overlaps the page box and its line begins above the cut, and inside a painted slice it belongs to the page that holds the top of its line, so a line the wrapper's top divides is on one page and not two (*the slice wrapper's clip*, S69). */
+export function inClip(clip: NonNullable<RenderedText['clip']>, rect: DOMRect, element: Element): boolean {
+  const top = lineTop(rect.top, rect.height, element);
+  return rect.bottom > clip.top && top < clip.bottom - 0.01 && (clip.sliceTop === undefined || top >= clip.sliceTop - 0.01);
 }
 
 /**
@@ -45,9 +125,10 @@ export function inClip(clip: NonNullable<RenderedText['clip']>, rect: DOMRect): 
  * And inside the page's own clip, where the engine has one (R5): the page box at the head and the flow box's bottom at the foot (*R5's head is the page box and its foot is the cut*, S69). Cicero lays a straddling block's whole tail out on the page it begins on and clips it at the cut, so every clone of a drawing below a cut has real rectangles on a page that never shows it. The measurement claims such HTML text before it drops it; an SVG `<text>` down there is dropped by the collector before any request exists, so the census asks the geometry instead — both rectangles in viewport space, no conversion — and margin content, which sits outside the flow box by construction (*the margins are lifted into the light DOM*, S57), is exempt.
  *
  * @param skip - Asked first, before any style or rectangle is read: the conservation passes what the blocks claimed, which is nearly everything, so the cost is paid only for the rest.
+ * @param cut - Told of each text that stands whole below its page's foot, which is in none of the answer. A text in a divided box that hides its overflow is not told: what that box hides at its foot is not known on this page.
  * @returns In document order.
  */
-export function renderedTextNodes(strip: PageStrip, skip?: (node: Text) => boolean): RenderedText[] {
+export function renderedTextNodes(strip: PageStrip, skip?: (node: Text) => boolean, cut?: (node: Text, parent: Element, page: number) => void): RenderedText[] {
   const container = strip.strip;
   const { pageElementOf } = strip;
   const doc = container.ownerDocument;
@@ -55,6 +136,8 @@ export function renderedTextNodes(strip: PageStrip, skip?: (node: Text) => boole
   // The clip `index.js`'s `clipToPage` reads: the page box at the head, the flow box's bottom at the foot (*R5's head is the page box and its foot is the cut*, S69).
   const clips = strip.pages.map((page) => (page.flowBox ? { top: page.element.getBoundingClientRect().top, bottom: page.flowBox.getBoundingClientRect().bottom } : null));
   const out: RenderedText[] = [];
+  const outside = new Map<Element, boolean>();
+  const windowOf = lineWindows(container);
   const walker = doc.createTreeWalker(container, NodeFilter.SHOW_TEXT);
   const range = doc.createRange();
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -66,15 +149,35 @@ export function renderedTextNodes(strip: PageStrip, skip?: (node: Text) => boole
     if (!pageElement) continue;
     if (view.getComputedStyle(parent).visibility !== 'visible') continue;
     const page = strip.pageElements.indexOf(pageElement);
-    const clip = strip.inMargin?.(parent) ? null : clips[page] ?? null;
+    const clip = strip.inMargin?.(parent) || outsideFlow(parent, container, outside) ? null : clips[page] ?? null;
     // Inside a painted slice the wrapper's top is the head (*the slice wrapper's clip*, S69).
     const sliceTop = clip ? parent.closest('[data-beltype~="shell"]')?.getBoundingClientRect().top : undefined;
     range.selectNodeContents(text);
     const rects = [...range.getClientRects()];
-    if (!rects.some((rect) => rect.width > 0 && rect.height > 0 && (!clip || inClip(clip, rect)))) continue;
-    out.push({ node: text, parent, page, clip: clip && sliceTop !== undefined ? { ...clip, sliceTop } : clip, rects });
+    const own: RenderedText['clip'] = clip && sliceTop !== undefined ? { ...clip, sliceTop } : clip;
+    const inPage = (rect: DOMRect) => !own || inClip(own, rect, parent);
+    // Hidden text past the cut counts here only where its box ends on this page, so that of several copies one does.
+    const presented = (rect: DOMRect) => {
+      if (inPage(rect)) return true;
+      const shown = windowOf(parent);
+      if (!hiddenLine(shown, rect, parent)) return false;
+      return lineTop(rect.top, rect.height, parent) >= shown.bottom - 0.01 ? shown.bottom <= own!.bottom + 0.01 : shown.top >= (own!.sliceTop ?? own!.top) - 0.01;
+    };
+    const boxed = rects.filter((rect) => rect.width > 0 && rect.height > 0);
+    if (!boxed.some(presented)) {
+      if (cut && own && boxed.length > 0 && boxed.every((rect) => lineTop(rect.top, rect.height, parent) >= own.bottom - 0.01) && !inDividedHidingBox(parent, container, view)) cut(text, parent, page);
+      continue;
+    }
+    out.push({ node: text, parent, page, clip: own, rects, presented, offPage: !boxed.some(inPage) });
   }
   return out;
+}
+
+function inDividedHidingBox(element: Element, container: Element, view: Window): boolean {
+  for (let up: Element | null = element; up && up !== container; up = above(up)) {
+    if (up.getAttribute('data-beltype')?.split(/\s+/u).includes('split') && view.getComputedStyle(up).overflowY !== 'visible') return true;
+  }
+  return false;
 }
 
 /**
@@ -83,7 +186,7 @@ export function renderedTextNodes(strip: PageStrip, skip?: (node: Text) => boole
  * @param claimed - What the blocks' own walks reached (`MeasureResult.claimed`).
  */
 export function unclaimedText(claimed: Set<Text>, strip: PageStrip): { node: Text; parent: Element; }[] {
-  return renderedTextNodes(strip, (node) => claimed.has(node)).map(({ node, parent }) => ({ node, parent }));
+  return renderedTextNodes(strip, (node) => claimed.has(node)).filter(({ offPage }) => !offPage).map(({ node, parent }) => ({ node, parent }));
 }
 
 /**

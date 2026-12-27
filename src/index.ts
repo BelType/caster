@@ -29,7 +29,7 @@ import { beginChains, toPdfMatrix } from './coordinates/ctm.ts';
 import { walkStructure, headingBreaks } from './walk/structure.ts';
 import { paintOrderOf } from './walk/paintOrder.ts';
 import { defaultIntrinsics, domPathOf, holdDomPaths, measureText, releaseDomPaths } from './measure/textMeasure.ts';
-import { assertConserved, assertGeneratedConserved, assertNothingBeside } from './measure/conservation.ts';
+import { assertConserved, assertGeneratedConserved, assertNothingBeside, outsideFlow } from './measure/conservation.ts';
 import { assertTiled } from './measure/tiling.ts';
 import { deriveIntervals } from './adapters/intervals.ts';
 import { instanceCoords } from './fonts/axisMap.ts';
@@ -334,7 +334,8 @@ export async function print(input: PrintInput, given: GivenOptions = {}): Promis
 
     // From here to the end nothing adds, removes or moves an element under the strip, so every address is counted once again (`holdDomPaths`).
     holdDomPaths();
-    const order = paintOrderOf(container, strip.pages.flatMap((page) => page.flow));
+    const presentedFlow = strip.pages.flatMap((page) => page.flow);
+    const order = paintOrderOf(container, presentedFlow);
 
     // One `beginChains` for the whole export. A second would capture the `transform: none` the first wrote. Declared outside the `try` so the `finally` can restore it however the export ends.
     // R5's clip, measured once per page before the chains are opened, page-local. The foot is the flow box's bottom, which is the cut's extent and so the boundary a straddling block's tail is clipped at (*R5's clip boundary is `.flow`, not `.content-area`*, S22). The head is the page box — the page element's own top, which is where page-local px begin — because that is the engine's clip there: ink above the page area and inside the page box is painted, ink above the page box is not (*R5's head is the page box and its foot is the cut*, S69).
@@ -354,8 +355,9 @@ export async function print(input: PrintInput, given: GivenOptions = {}): Promis
       if (!sliceTops.has(shell)) sliceTops.set(shell, toLocalOn(shell.getBoundingClientRect(), page)?.yPx ?? null);
       return sliceTops.get(shell) ?? null;
     };
+    const outside = new Map<Element, boolean>();
     const clipToPage = ( page: number,  element: Element): PageClip | null => {
-      const area = strip.inMargin?.(element) ? null : contentAreas[page] ?? null;
+      const area = strip.inMargin?.(element) || outsideFlow(element, container, outside) ? null : contentAreas[page] ?? null;
       const sliceTopPx = area ? sliceTopOf(page, element) : null;
       return area && sliceTopPx !== null ? { ...area, sliceTopPx } : area;
     };
@@ -388,6 +390,7 @@ export async function print(input: PrintInput, given: GivenOptions = {}): Promis
     // 8 — measure, inside the one neutralised window.
     const measurement = measureText(container, table.descriptors, {
       blocks: walk.blocks,
+      presented: presentedFlow,
       ownerOf: walk.ownerOf,
       paints: walk.paints,
       images: walk.images.map((i) => ({ path: i.path, element: i.element, box: i.box })),
@@ -560,6 +563,8 @@ export async function print(input: PrintInput, given: GivenOptions = {}): Promis
       }
     });
     const displayListMs = now() - listStart;
+    // The pages of the file, the appended documents' included, which the measurement never saw.
+    report.timing!.pages = displayList.info.pageCount;
     // The writer reads no DOM, so a refusal of its names the item it was writing (`listItem`); the block is named here, from the origins the list keeps beside it. Either writer is handed the same list and returns the same `WriterResult` (the `writer` flag).
     const emitted = await (options.writer === 'forme' ? writeWithForme(displayList, input.formePort, input.formeKeepsBlobs) : emitStructure(displayList)).catch((error) => {
       if (error instanceof CasterError && error.listItem && error.element === undefined) {

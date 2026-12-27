@@ -230,6 +230,16 @@ export function buildTableModel(fragments: HTMLElement[], describe: (element: El
 
   let rowIndex = 0;
 
+  // The rows each group still has, over all fragments: a `rowspan` ends with its row group (HTML, *algorithm for processing rows*).
+  const rowsLeft = new Map<string, number>();
+  for (const table of fragments) {
+    for (const group of groupsOf(table)) {
+      const key = `${group.section}#${group.ordinal}`;
+      const own = group.rows.filter((tr) => ink || !(group.repeated || isRepeated(tr))).length;
+      rowsLeft.set(key, (rowsLeft.get(key) ?? 0) + own);
+    }
+  }
+
   for (const [fragment, table] of fragments.entries()) {
     for (const group of groupsOf(table)) {
       const key = `${group.section}#${group.ordinal}`;
@@ -258,6 +268,8 @@ export function buildTableModel(fragments: HTMLElement[], describe: (element: El
           continue;
         }
         const row = rowIndex++;
+        const left = rowsLeft.get(key) as number;
+        rowsLeft.set(key, left - 1);
         ensureRow(row);
         const record: TableRow = {
           index: row,
@@ -278,7 +290,8 @@ export function buildTableModel(fragments: HTMLElement[], describe: (element: El
           if (tag !== 'TH' && tag !== 'TD') continue;
           while (at(row, col) !== null) col += 1;
           const element = (child as HTMLElement);
-          const rowSpan = Math.max(1, Number(element.getAttribute('rowspan') ?? '1') || 1);
+          const declared = element.getAttribute('rowspan')?.trim() === '0' ? left : Math.max(1, Number(element.getAttribute('rowspan') ?? '1') || 1);
+          const rowSpan = Math.min(declared, left);
           const colSpan = Math.max(1, Number(element.getAttribute('colspan') ?? '1') || 1);
           const index = cells.length;
           const cell: TableCell = {

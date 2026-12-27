@@ -86,7 +86,7 @@ export const cutAndPrint = (body: string, css: string, flags: Record<string, unk
 /**
  * Print a strip made by hand: each entry of `pages` is one page's HTML, and `rest` stands in the body beside the strip.
  *
- * @param adapt - JavaScript, a function of the strip and its page elements, that may change the strip or add to it (`intervals`, `twinOf`) before it is printed.
+ * @param adapt - JavaScript, a function of the strip, its page elements and Caster's module, that may change the strip or add to it (`intervals`, `twinOf`) before it is printed.
  */
 export const printStrip = (pages: string[], { css = '', rest = '', prepare = true, adapt = '', writer = WRITER }: { css?: string; rest?: string; prepare?: boolean; adapt?: string; writer?: typeof WRITER } = {}): Promise<Printed> =>
   inTab(`<style>${SMALL_PAGE} .page { width: 300px; height: 260px; } ${css}</style>`, `<div class="strip">${pages.map((page) => `<div class="page">${page}</div>`).join('')}</div>${rest}`, (tab) => tab.evaluate(async ({ prepare, adapt, writer }) => {
@@ -102,7 +102,7 @@ export const printStrip = (pages: string[], { css = '', rest = '', prepare = tru
         pages: pageElements.map((element, index) => ({ element, index, flow: [...element.children], flowBox: null, trimBox: null, nominal: { widthPt: pt(300), heightPt: pt(260) }, declaredPx: { widthPx: 300, heightPx: 260 }, contentArea: element, continuations: [] })),
         pageOfNode: new Map(), twinOf: () => null, transparent: (element: Element) => element.matches('.page'), lang: 'en', pageElementOf: (element: Element) => element.closest('.page'), backgrounds: [],
       };
-      if (adapt) (0, eval)(`(${adapt})`)(strip, pageElements);
+      if (adapt) (0, eval)(`(${adapt})`)(strip, pageElements, caster);
       const { bytes, report } = await caster.print({ document, created: '2026-12-27T00:00:00.000Z', strip }, { writer });
       return { base64: (bytes as Uint8Array & { toBase64(): string }).toBase64(), report: JSON.parse(JSON.stringify(report)) };
     } catch (error) {

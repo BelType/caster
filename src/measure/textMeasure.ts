@@ -25,6 +25,8 @@ import { activeFrame, toLocal, toLocalOn, toLocalY } from '../coordinates/frame.
 import { beginChains, invert, inverseRectOf, isIdentityMatrix } from '../coordinates/ctm.ts';
 import { colorKey } from '../colour/colorHints.ts';
 import { clusterMetrics, splitForRaster } from './emoji.ts';
+import { hiddenLine, lineTop, lineWindows } from './conservation.ts';
+import { presentedChildren } from '../walk/paintOrder.ts';
 import { CasterError } from '../errors.ts';
 import { fontVariantTags } from './fontVariant.ts';
 
@@ -259,6 +261,8 @@ export type MeasureOptions = {
   clipToPage?: (page: number, element: Element) => PageClip|null;
   /** An already-open chain builder, when the caller opened one itself. From the integration of E9 (`vector-painting.md`) and E10 (`coordinates-and-pages.md`) a vector pass runs *before* the text pass and has to read its rectangles in the same neutralised window: one `beginChains` for the whole export rather than one per module, because a second `beginChains` would capture the transforms the first one had already set to `none` and find no chain at all. The caller owns it; `end()` here is idempotent and restoring it twice is harmless. */
   chains?: ChainContext;
+  /** Every page's flow in page order, which ranks the top-level boxes for the reading order. Absent, the light DOM's order. */
+  presented?: Element[];
   /** The clips an element's overflow imposes on the text it holds, page-local and inside the element's chain (`textClips`, `vectors/cssBoxes.ts`). Absent, no text is clipped. Answers are kept per element and page, so a paragraph of many segments asks once. */
   clipsOf?: (parent: Element, page: number, chain: Matrix|null) => ClipSpec[];
 };
@@ -862,16 +866,21 @@ export function pageRectOf(rect: DOMRect, containerRect: DOMRect, page: number|n
  *
  * @throws {CasterError} An element is not inside the container.
  */
-export function domOrderOf(container: HTMLElement, elements: Element[]): Map<Element,number> {
+export function domOrderOf(container: HTMLElement, elements: Element[], presented: Element[] = []): Map<Element,number> {
     const wanted = new Set(elements);
     const order: Map<Element,number> = new Map<any, any>();
     let next = 0;
-    const walker = document.createTreeWalker(container, NodeFilter.SHOW_ELEMENT);
-    if (wanted.has(container))
-        order.set(container, next++);
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        if (wanted.has((node as Element)))
-            order.set((node as Element), next++);
+    const take = (node: Element) => {
+        if (wanted.has(node))
+            order.set(node, next++);
+    };
+    take(container);
+    // The top-level boxes in the order the pages show them (*the reading order after a divided table*, DESIGN.md S76).
+    for (const top of presentedChildren(container, presented)) {
+        take(top);
+        const walker = document.createTreeWalker(top, NodeFilter.SHOW_ELEMENT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode())
+            take(node as Element);
     }
     for (const element of elements) {
         if (!order.has(element))
@@ -967,7 +976,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
         ...imageRequests.map((i) => i.element),
         ...vectorRequests.map((v) => v.element),
         ...svgTextRequests.map((t) => t.element),
-    ]);
+    ], options.presented);
     // E10 (`coordinates-and-pages.md`): the in-page transforms come off for the whole pass. Layout is unaffected by a transform, so the document underneath is the same document; what changes is that every rectangle read from here to `chains.end()` is the untransformed geometry a CTM chain is expressed against, instead of the axis-aligned box around a rotation.
     const chains: ChainContext|null = options.chains ?? (options.pageElementOf ? beginChains(container, options.pageElementOf) : null);
     const paragraphs: MeasuredParagraph[] = [];
@@ -982,6 +991,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
     const neutralHeightPx: number[] = [];
     /** The segments that end in a hyphen Blink drew: its hyphen is the last glyph and carries no letter-spacing, so it is no part of the trailing-spacing vote. */
     const hyphenated = new Set<number>();
+    const windowOf = lineWindows(container);
     const clipMemo = new Map<Element, Map<number, ClipSpec[]>>();
     const clipsOfCached = (parent: Element, page: number, chain: Matrix|null): ClipSpec[] => {
         let byPage = clipMemo.get(parent);
@@ -1049,7 +1059,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                         const page = local ? local.page : Math.max(0, Math.floor((rect.left - containerRect.left) / COLUMN_WIDTH_PX));
                         const topPx = local ? local.yPx : rect.top - containerRect.top;
                         // R5's clip, for the same reason and in the same place the text branch applies it: a colour cluster in a straddler's tail is the continuation clone's, and the clone raster is the one that prints. It was missing here, so an emoji below the cut printed twice.
-                        if (clipped(page, topPx, local ? local.hPx : rect.height, parent)) continue;
+                        if (hiddenLine(windowOf(parent), rect, parent) || clipped(page, lineTop(topPx, local ? local.hPx : rect.height, parent), local ? local.hPx : rect.height, parent)) continue;
                         // The whole family list, not the one family the shaper matched: the canvas has to fall back the way the DOM did, and a font string naming only `LatinA` would resolve to a face with no emoji in it.
                         const clusterFont = `${style.fontStyle} ${style.fontWeight} ${sizePx}px ${style.fontFamily}`;
                         const metrics = clusterMetrics(part.text, clusterFont);
@@ -1095,7 +1105,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                         const page = local ? local.page : Math.max(0, Math.floor((piece.rect.left - containerRect.left) / COLUMN_WIDTH_PX));
                         const topPx = local ? local.yPx : piece.rect.top - containerRect.top;
                         // R5's clip comes before the pushes, and that order is load-bearing: `origins` and `segments` are read back in lockstep by the baseline-probe pass below, so a piece dropped after its origin was recorded would shift every probe by one from there on.
-                        if (clipped(page, topPx, local ? local.hPx : piece.rect.height, parent)) return;
+                        if (hiddenLine(windowOf(parent), piece.rect, parent) || clipped(page, lineTop(topPx, local ? local.hPx : piece.rect.height, parent), local ? local.hPx : piece.rect.height, parent)) return;
                         origins.push({ node: item.node, start: piece.start, end: piece.end, rect: piece.rect, segment: segments.length });
                         if (hyphen)
                             hyphenated.add(segments.length);
