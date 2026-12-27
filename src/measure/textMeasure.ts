@@ -933,7 +933,7 @@ export function domOrderOf(container: HTMLElement, elements: Element[], presente
  *
  * E3 (`text-emission.md`) calls this with no options at all and gets E3's behaviour: every `p` inside a `[data-block]`, one nameless owner, no paints. E5 (`structure-tree.md`) hands it the structure walker's block list, the walker's owner function and the rectangles the walker wants filled, and nothing else about the measurement changes.
  *
- * @throws {CasterError} Whatever the measurement cannot place, by name: no face in a family matches a run, a cluster no face in the stack covers (D2), a face that would need synthesis, a word or colour cluster with no rectangle, a colour cluster on no line, letter-spaced segments that disagree on the trailing spacing, an image with no intrinsic size, an SVG `<text>` whose characters do not count out, an unsupported `text-transform`.
+ * @throws {CasterError} Whatever the measurement cannot place, by name: no face in a family matches a run, a cluster no face in the stack covers (D2), a face that would need synthesis, a word that mixes directions, a word or colour cluster with no rectangle, a colour cluster on no line, letter-spaced segments that disagree on the trailing spacing, an image with no intrinsic size, an SVG `<text>` whose characters do not count out, an unsupported `text-transform`.
  */
 export function measureText(container: HTMLElement, table: FaceDescriptor[], options: MeasureOptions = {}): MeasureResult {
     // What a print remembers by family name or URL is that print's: a second one in the same page may find another file behind the same name (spec 003, requirement 18).
@@ -1053,6 +1053,8 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
     const deferred = new Map<string, DeferredRecord>();
     const note: Note = (path, feature, paintedAs) => void deferred.set(`${path}\n${feature}`, { path, feature, paintedAs });
     const noted = new Set<Element>();
+    /** One walk up to the nearest `lang` per element, not per word. */
+    const languages = new Map<Element, string | undefined>();
     const windowOf = lineWindows(container);
     const clipMemo = new Map<Element, Map<number, ClipSpec[]>>();
     const clipsOfCached = (parent: Element, page: number, chain: Matrix|null): ClipSpec[] => {
@@ -1092,7 +1094,8 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                 const owner = ownerOf(parent);
                 const declaredColor = options.colorOf?.(parent);
                 const declaredDecoration = options.decorationOf?.(parent);
-                const language = languageOf(parent);
+                if (!languages.has(parent)) languages.set(parent, languageOf(parent));
+                const language = languages.get(parent);
                 const request = requestFor(parent);
                 const family = familyOf(parent, request);
                 const primary = matchFace(table, family, request);
