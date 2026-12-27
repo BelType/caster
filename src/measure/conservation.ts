@@ -105,8 +105,8 @@ export function outsideFlow(element: Element, container: Element, known: Map<Ele
 export function lineTop(top: number, height: number, element: Element): number {
   // `normal` is not a number and changes nothing.
   const lineHeight = Number.parseFloat((element.ownerDocument.defaultView ?? window).getComputedStyle(element).lineHeight);
-  // Blink rounds the half above the line up to a whole pixel: a box of 21 px on a line of 20 hangs 1 px over its head.
-  return top + (height > lineHeight ? Math.ceil((height - lineHeight) / 2 - 0.01) : 0);
+  // Blink places the box on whole pixels: 21 px on a line of 20 hang 1 px over its head, 19 px on a line of 18.67 none.
+  return top + (height > lineHeight ? Math.round((height - lineHeight) / 2 + 0.01) : 0);
 }
 
 /** Whether a client rectangle of `element`'s text is inside R5's clip: it overlaps the page box and its line begins above the cut, and inside a painted slice it belongs to the page that holds the top of its line, so a line the wrapper's top divides is on one page and not two (*the slice wrapper's clip*, S69). */
