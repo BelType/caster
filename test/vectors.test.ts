@@ -597,6 +597,20 @@ test('every colour notation the browser computes is read as sRGB, and the probe 
   assert.equal(left, 0);
 });
 
+test('a shadow and a radial gradient keep a colour written outside rgb()', async () => {
+  const { shadow, stops, two } = await inPage<{ shadow: { rgb: number[]; alpha: number }; stops: number; two: number }>('cssBoxes', `import('/src/vectors/vector.js').then(({ parseCssColor }) => {
+    const radial = (args) => m.cssGradient('radial-gradient(' + args + ')', { x: 0, y: 0, w: 100, h: 100 }, [1, 0, 0, 1, 0, 0]).shading.stops.length;
+    return {
+      shadow: parseCssColor(m.parseBoxShadow('oklch(0.6 0.2 30) 10px 10px 0px').color),
+      stops: radial('oklch(0.6 0.2 30), rgb(255, 0, 0), rgb(0, 0, 255)'),
+      two: radial('oklch(0.6 0.2 30), rgb(0, 0, 255)'),
+    };
+  })`);
+  assert.deepEqual(in255(shadow), [222, 62, 45, 1]);
+  assert.equal(stops, 3);
+  assert.equal(two, 2);
+});
+
 test('bboxOf is the union of every child, a stroke’s width and a form’s placement included', () => {
   assert.deepEqual(bboxOf([]), [0, 0, 0, 0]);
   const fill: any = {
