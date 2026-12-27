@@ -11,6 +11,7 @@
 - **A word over several pages is one word, and a `<br>` ends a word.** Twenty short lines over three pages were refused.
 - **Lines a box hides by its `overflow` are not in the file**, nor are their links and bookmarks. A box hides only what it contains.
 - **A box cut by the page edge prints wherever it stands**: a `<div>` of `<div>`s, an `inline-block` in a line, a floated picture. Its words are counted once, and a later part that differs is refused by its first differing word.
+- **A row, a column or a header hidden with `display: none` is no part of its table.** Its lines were drawn across the page, from the corner of the paper, and the hidden rows were read as empty ones.
 - **A `rowspan` ends with its row group**, where a longer one threw a bare `TypeError`; `rowspan="0"` runs to the end of the group.
 - **A `<div>` in a `<dl>` is read through**, where its terms were refused.
 - **A link into a divided block lands on its target**, and a link the cut divides works on every page it crosses, under one element.

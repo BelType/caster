@@ -143,6 +143,11 @@ export function isRepeated(element: Element): boolean {
   return (element.getAttribute(TABLE_REPEAT_ATTRIBUTE) ?? '').trim() !== '';
 }
 
+/** Whether a row, a cell or a group is part of the table: `display: none` leaves it out, as the browser's own grid does. */
+function isLaidOut(element: Element): boolean {
+  return element.ownerDocument?.defaultView?.getComputedStyle(element).display !== 'none';
+}
+
 /** The row groups of one fragment, in DOM order, with their rows. */
 export type RawGroup = {
   section: TableSection;
@@ -157,6 +162,8 @@ export type RawGroup = {
  * The row groups a fragment declares.
  *
  * @remarks
+ * A row or a group with `display: none` is no part of the table: it has no box, and its empty rectangle used to pull the grid lines to the corner of the paper.
+ *
  * A `<tr>` that is a direct child of the table belongs to the implicit body, and HTML's parser has already put it in a `<tbody>` for us; the fallback is here because a fragment assembled by script need not have been parsed that way.
  */
 function groupsOf(fragment: HTMLElement): RawGroup[] {
@@ -164,6 +171,7 @@ function groupsOf(fragment: HTMLElement): RawGroup[] {
   const counts: Record<TableSection,number> = { thead: 0, tbody: 0, tfoot: 0 };
   const loose: HTMLTableRowElement[] = [];
   for (const child of fragment.children) {
+    if (!isLaidOut(child)) continue;
     const tag = child.tagName.toLowerCase();
     if (tag === 'thead' || tag === 'tbody' || tag === 'tfoot') {
       const section = (tag as TableSection);
@@ -171,7 +179,7 @@ function groupsOf(fragment: HTMLElement): RawGroup[] {
         section,
         ordinal: counts[section]++,
         element: (child as HTMLElement),
-        rows: ([...child.children].filter((r) => r.tagName === 'TR') as HTMLTableRowElement[]),
+        rows: ([...child.children].filter((r) => r.tagName === 'TR' && isLaidOut(r)) as HTMLTableRowElement[]),
         repeated: isRepeated(child),
       });
       continue;
@@ -287,7 +295,7 @@ export function buildTableModel(fragments: HTMLElement[], describe: (element: El
         let col = 0;
         for (const child of tr.children) {
           const tag = child.tagName;
-          if (tag !== 'TH' && tag !== 'TD') continue;
+          if ((tag !== 'TH' && tag !== 'TD') || !isLaidOut(child)) continue;
           while (at(row, col) !== null) col += 1;
           const element = (child as HTMLElement);
           const declared = element.getAttribute('rowspan')?.trim() === '0' ? left : Math.max(1, Number(element.getAttribute('rowspan') ?? '1') || 1);
