@@ -287,7 +287,7 @@ test('a shared writer worker that keeps blobs refuses a blob that is not its nam
       const worker = new SharedWorker(caster.formeSharedWorkerUrl(), { type: 'module', name: 'forme-kept' });
       const sent: { blobs: number, module: boolean }[] = [];
       const post = worker.port.postMessage.bind(worker.port);
-      worker.port.postMessage = (message: { blobs: unknown[], wasm?: unknown }) => { sent.push({ blobs: message.blobs.length, module: 'wasm' in message }); post(message); };
+      worker.port.postMessage = (message: { blobs: unknown[], wasm?: unknown }, transfer?: unknown) => { sent.push({ blobs: message.blobs.length, module: 'wasm' in message }); post(message, transfer as Transferable[]); };
       // A blob of 33 MiB the list names nowhere, under its own SHA-256: more than the worker keeps, so the write that hands it over leaves the worker holding nothing.
       const big = new Uint8Array(33 * 1024 * 1024);
       const bigKey = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', big)), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -318,6 +318,41 @@ test('a shared writer worker that keeps blobs refuses a blob that is not its nam
     same('cast and the big blob', cast.bytes);
     same('cast forgotten', cast.bytes);
     assert.deepEqual(at('cast forgotten').sent, [{ blobs: 0, module: false }, { blobs: castBlobs, module: false }], 'the worker forgot past its bound, asked, and the print succeeded');
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
+test('an answer that comes after its request timed out is dropped, and the next write on the same port gets its own', async () => {
+  const server = await serve();
+  const browser = await launchBrowser();
+  try {
+    const page = await browser.newPage();
+    await page.clock.install();
+    await page.goto(`http://127.0.0.1:${(server.address() as { port: number }).port}/`);
+    await page.evaluate(async () => {
+      const load = (p: string) => import(/* webpackIgnore: true */ p);
+      const capabilities = await load('/src/capabilities.js');
+      const forme = await load('/src/emit/forme.js');
+      await capabilities.load(['forme']);
+      const { port1, port2 } = new MessageChannel();
+      // The worker, played by the test: it answers nothing to the first request until the second arrives, then answers both, the first first.
+      const asked: MessagePort[] = [];
+      port2.onmessage = ({ data }: MessageEvent<{ reply?: MessagePort }>) => {
+        asked.push(data.reply ?? port2);
+        if (asked.length === 2) asked.forEach((to, n) => to.postMessage({ bytes: new Uint8Array([n + 1]), records: '{}' }));
+      };
+      const list = () => ({ resources: { blobs: {} } });
+      const scope = globalThis as unknown as { asked: MessagePort[], first: Promise<string>, second: () => Promise<number[]> };
+      scope.asked = asked;
+      scope.first = forme.writeWithForme(list(), port1).then(() => 'answered', (error: Error) => error.name);
+      scope.second = async () => Array.from((await forme.writeWithForme(list(), port1)).bytes as Uint8Array);
+    });
+    await page.waitForFunction(() => (globalThis as unknown as { asked: unknown[] }).asked.length === 1);
+    await page.clock.fastForward(60_001);
+    assert.equal(await page.evaluate(() => (globalThis as unknown as { first: Promise<string> }).first), 'CapabilityError', 'the first write timed out');
+    assert.deepEqual(await page.evaluate(() => (globalThis as unknown as { second: () => Promise<number[]> }).second()), [2], 'the second write gets the second answer');
   } finally {
     await browser.close();
     server.close();
