@@ -22,7 +22,7 @@ Each test is written first and run red. A, B, C and D can run at the same time: 
 - [x] Every node's name out of `inspect`, compared in `loadAppended`. Test: the same.
 
 **D. The list** (`src/displayList.ts`, `src/displayList/validate.ts`; `forme/src/read.rs`, `list.rs`, `validate.rs`). Not beside spec 003, which changes the same files. This goes first.
-- [ ] The rule for the number in the header of `src/displayList.ts`, cited from `forme/src/list.rs`.
+- [x] The rule for the number in the header of `src/displayList.ts`, cited from `forme/src/list.rs`. Test: none (prose); forme cites it in its own commit.
 - [ ] `test/displayList.test.ts`: the broken lists of the plan's table, each with its sentence. *Today `validateList` passes them.*
 - [ ] `forme/tests/corpus.rs`: the same lists, the same sentences. *Today forme panics.*
 - [ ] The checks, in both. Proof: both tests, and every committed list still passes.
