@@ -1137,7 +1137,10 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
         if (twin) {
             continueAs(element, twin, parent);
             // A continuation whose words would land outside the tree is refused, once, at its top — the element whose own parent continues nothing. Since *a continuation mirrors its source element by element* (S29) every element under it was visited, so this cannot mean "the pairing missed a stamp": it means the twin produced no owner anywhere under it, which is a gap in the walk's own tag table rather than a host fact, and the message says so. Words are the operative term: Cicero emits a childless continuation for a block whose box carries past a cut with no content behind it (`applyCarriedRemainder`; measured on a container directive that broke over a page), and refusing that would refuse a document the printer renders perfectly.
-            const parentTwin = element.parentElement ? options.twinOf?.(element.parentElement) ?? null : null;
+            // The engine's own marks between them, the slice wrapper among them, are not the parent; a fragment is transparent by its word and has a twin, so the twin is asked first.
+            let up = element.parentElement;
+            while (up && !options.twinOf?.(up) && options.transparentOf?.(up)) up = up.parentElement;
+            const parentTwin = up ? options.twinOf?.(up) ?? null : null;
             if (!parentTwin && (element.textContent ?? '').trim() !== '' && !ownerByElement.has(element) && ![...element.querySelectorAll('*')].some((el) => ownerByElement.has(el))) {
                 throw new CasterError(`caster: the continuation at ${domPathOf(element, container)} could not be joined to ${domPathOf(twin, container)}, because nothing under that element owns a structure element. Its words would land outside the tree entirely.`, { element: domPathOf(twin, container) });
             }
