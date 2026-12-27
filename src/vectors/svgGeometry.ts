@@ -24,7 +24,7 @@ import { PX_TO_PT } from '../coordinates/units.ts';
 import { pageGeometryFor } from '../coordinates/pageGeometry.ts';
 import { cssShapePath, domMatrix, parsePath, roundedRectPath, shapePath, transformPath } from './pathData.ts';
 import { markerAttributes, markerPlacements, viewBoxMatrix } from './svgMarkers.ts';
-import { aboveClip, domPathOf, featureTagsFor, svgWords } from '../measure/textMeasure.ts';
+import { aboveClip, domPathOf, featureTagsFor, svgWords, languageOf, refuseMixedDirections } from '../measure/textMeasure.ts';
 import type { PageClip } from '../measure/textMeasure.ts';
 import { glyphOutline, shapeWord, upemOf } from '../fonts/hbShaper.ts';
 import { shaperVariations } from '../fonts/axisMap.ts';
@@ -1121,8 +1121,10 @@ function textOutline(context: SvgContext, element: SVGTextElement): Path {
   const variations = shaperVariations(coords);
   const scale = parseFloat(style.fontSize) / upemOf(url);
   const features = featureTagsFor(style, style.letterSpacing === 'normal' ? 0 : parseFloat(style.letterSpacing), { element: domPath });
+  // Asked of the words as they are written, not of the pieces `svgWords` cuts by position, which a mixed word's reordering divides.
+  for (const word of rendered.match(/\S+/gu) ?? []) refuseMixedDirections(word, domPath);
   for (const word of svgWords(element, rendered)) {
-    const shaped = shapeWord(url, word.text, parseFloat(style.fontSize), features, undefined, variations);
+    const shaped = shapeWord(url, word.text, parseFloat(style.fontSize), features, languageOf(element), variations);
     if (shaped.direction === 'rtl') throw new CasterError(`svgGeometry: the <text> at ${domPath} runs right to left, which its outlines are not yet placed for`, { element: domPath });
     let cluster = -1;
     let pen = 0;

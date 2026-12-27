@@ -657,6 +657,23 @@ function transformCase(text: string, style: CSSStyleDeclaration, domPath: string
     if (transform === 'capitalize') return wordStart ? text.replace(/^\P{Alphabetic}*\p{Alphabetic}/u, upper) : text;
     throw new CasterError(`caster: text-transform: ${transform} on ${domPath} is not one this printer can apply. It transforms at layout, so the shaped string would be the untransformed one and the page would show the wrong letters at the right widths.`, { element: domPath });
 }
+/** The letters of the scripts written from right to left, by `Script_Extensions`. */
+const RIGHT_TO_LEFT = /[\p{scx=Adlm}\p{scx=Arab}\p{scx=Armi}\p{scx=Avst}\p{scx=Chrs}\p{scx=Cprt}\p{scx=Elym}\p{scx=Hatr}\p{scx=Hebr}\p{scx=Hung}\p{scx=Khar}\p{scx=Lydi}\p{scx=Mand}\p{scx=Mani}\p{scx=Mend}\p{scx=Merc}\p{scx=Mero}\p{scx=Narb}\p{scx=Nbat}\p{scx=Nkoo}\p{scx=Orkh}\p{scx=Ougr}\p{scx=Palm}\p{scx=Phli}\p{scx=Phlp}\p{scx=Phnx}\p{scx=Prti}\p{scx=Rohg}\p{scx=Samr}\p{scx=Sarb}\p{scx=Sogd}\p{scx=Sogo}\p{scx=Syrc}\p{scx=Thaa}\p{scx=Yezi}]/u;
+/** A letter some one script owns: a shared one, as the Arabic tatweel is, counts for neither direction. */
+const OWNED_LETTER = /(?![\p{sc=Zyyy}\p{sc=Zinh}])\p{L}/gu;
+/** A decimal digit that runs from left to right, which is all of them but N'Ko's and Adlam's. */
+const LEFT_TO_RIGHT_DIGIT = /(?![\u07C0-\u07C9\u{1E950}-\u{1E959}])\p{Nd}/u;
+/**
+ * Refuses a string about to be shaped that holds letters of a right-to-left script together with digits or left-to-right letters (spec 003, requirement 8): the shaper gives a string one direction. It is asked of the string that is shaped, after the fallback has divided the word, because a word divided by face already prints right.
+ *
+ * @throws {CasterError} The string mixes directions.
+ */
+export function refuseMixedDirections(text: string, path: string): void {
+    if (!RIGHT_TO_LEFT.test(text)) return;
+    const letters = text.match(OWNED_LETTER) ?? [];
+    if (!letters.some((c) => RIGHT_TO_LEFT.test(c)) || !(LEFT_TO_RIGHT_DIGIT.test(text) || letters.some((c) => !RIGHT_TO_LEFT.test(c)))) return;
+    throw new CasterError(`caster: the word ${JSON.stringify(text)} at ${path} mixes right-to-left letters with digits or left-to-right letters, and this printer sets a word in one direction, so part of it would print backwards. Put the number or the Latin word in an element of its own.`, { element: path });
+}
 /** The language the nearest `lang` names, which the browser shapes and cases by (spec 003, requirement 9). */
 export function languageOf(element: Element): string | undefined {
     return element.closest('[lang]')?.getAttribute('lang') || undefined;
@@ -1157,6 +1174,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                         if (hyphen)
                             hyphenated.add(segments.length);
                         neutralHeightPx.push(local?.hPx ?? piece.rect.height);
+                        refuseMixedDirections(word, pathOf(parent));
                         let shaped = shapeWord(match.face.url, word + hyphen, sizePx, features, language, shaperVariations(coords));
                         if (hyphen === '\u2010' && shaped.gids[shaped.gids.length - 1] === 0)
                             shaped = shapeWord(match.face.url, word + '-', sizePx, features, language, shaperVariations(coords));
@@ -1572,6 +1590,18 @@ function measureSvgText(request: SvgTextRequest, ctx: { claimed: Set<Text>; cont
             if (white && space) continue;
             owners.push((n as Text).parentElement ?? element);
             space = white;
+        }
+    }
+    // Directions are asked of each word as its text node holds it, divided by face, and not of the pieces `svgWords` cuts by position: the browser's reordering of a mixed word makes a jump of its own, and each side of it would pass.
+    for (const word of rendered.matchAll(/\S+/gu)) {
+        if (!RIGHT_TO_LEFT.test(word[0])) continue;
+        let from = word.index;
+        for (let i = from + 1; i <= word.index + word[0].length; i++) {
+            if (i < word.index + word[0].length && owners[i] === owners[from]) continue;
+            const owner = owners[from] ?? element;
+            const f = font(owner);
+            for (const part of ctx.fallbackParts({ start: from, end: i, emoji: false, text: rendered.slice(from, i) }, owner, f.request, f.match, f.coords, f.sizePx, f.features)) refuseMixedDirections(part.text, request.domPath);
+            from = i;
         }
     }
     // A word whose characters change face or size inside it (`a<tspan font-weight="bold">b</tspan>`) is two runs, one per font.
