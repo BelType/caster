@@ -7,6 +7,11 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { contentType } from '@beltype/common/mime';
+import { launchBrowser } from './launch.ts';
 
 import {
   KAPPA,
@@ -552,6 +557,44 @@ test('parseCssColor and blendName, the two little readers every node goes throug
   assert.equal(blendName('multiply'), 'Multiply');
   assert.equal(blendName('color-burn'), 'ColorBurn');
   assert.equal(blendName('hard-light'), 'HardLight');
+});
+
+/** What `script`, an expression over the built module `from`, answers in a page: the browser converts the colours, so node cannot be asked. */
+async function inPage<T>(from: string, script: string): Promise<T> {
+  const dist = path.join(path.dirname(fileURLToPath(new URL('../package.json', import.meta.url))), 'dist');
+  const common = path.dirname(fileURLToPath(import.meta.resolve('@beltype/common/errors')));
+  const imports = Object.fromEntries(['errors', 'data-beltype', 'flags', 'mime'].map((m) => [`@beltype/common/${m}`, `/common/${m}.js`]));
+  const browser = await launchBrowser();
+  try {
+    const tab = await browser.newPage();
+    await tab.route('**/*', (route) => {
+      const { pathname } = new URL(route.request().url());
+      if (pathname === '/') return route.fulfill({ contentType: 'text/html', body: `<!doctype html><script type="importmap">${JSON.stringify({ imports })}</script><body></body>` });
+      const file = pathname.startsWith('/common/') ? path.join(common, pathname.slice(8)) : path.join(dist, pathname.slice(1));
+      return fs.existsSync(file) ? route.fulfill({ path: file, contentType: contentType(file) }) : route.fulfill({ status: 404 });
+    });
+    await tab.goto('http://caster.test/');
+    return await tab.evaluate(`import('/src/vectors/${from}.js').then((m) => (${script}))`) as T;
+  } finally {
+    await browser.close();
+  }
+}
+
+/** A colour in whole 255ths, which a comparison can be read in. */
+const in255 = ({ rgb, alpha }: { rgb: number[]; alpha: number }) => [...rgb.map((c) => Math.round(c * 255)), alpha];
+
+test('every colour notation the browser computes is read as sRGB, and the probe is gone', async () => {
+  const colours = ['oklch(0.6 0.2 30 / 0.5)', 'lab(50 40 20)', 'color(srgb 1 0 0 / 0.5)', 'color(display-p3 1 0 0)', 'rgba(0, 0, 0, 0.5)'];
+  const { read, refused, left } = await inPage<{ read: { rgb: number[]; alpha: number }[]; refused: string; left: number }>('vector', `(() => {
+    const before = document.querySelectorAll('*').length;
+    const read = ${JSON.stringify(colours)}.map((c) => m.parseCssColor(c));
+    let refused = '';
+    try { m.parseCssColor('rebeccapurple'); } catch (error) { refused = error.message; }
+    return { read, refused, left: document.querySelectorAll('*').length - before };
+  })()`);
+  assert.deepEqual(read.map(in255), [[222, 62, 45, 0.5], [185, 88, 87, 1], [255, 0, 0, 0.5], [255, 0, 0, 1], [0, 0, 0, 0.5]]);
+  assert.match(refused, /cannot parse colour/);
+  assert.equal(left, 0);
 });
 
 test('bboxOf is the union of every child, a stroke’s width and a form’s placement included', () => {
