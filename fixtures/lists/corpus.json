@@ -1,15 +1,15 @@
 {
- "caster": "b667e8b",
- "cicero": "npm 0.1.11",
+ "caster": "3cdbc3f",
+ "cicero": "npm 0.1.17",
  "documents": [
   {
    "name": "paper",
    "why": "the large document: `@beltype/specimens` paper, four pages of running text, notes, a table, three variable faces",
-   "sha256": "c4c8f7bbff16f4441d1ee695dcf2f4fdc401e21910595f269e3849df6cba5e07",
-   "bytes": 111114,
+   "sha256": "ea36b0578aa70f52174bba7da0480a9a1fec6a2e421859ea7e7f96053672bd84",
+   "bytes": 111122,
    "cli": "same",
    "list": {
-    "bytes": 186970,
+    "bytes": 186943,
     "blobs": [
      "33cef46663f05a068aba34bdcbde9118f316c0f0c7ef8e087feeada37d8783d8",
      "38fe21b70996fca02d9b8c74f907e02e0fe346414ec74bf87ef5de5c981ffe79",
@@ -20,8 +20,8 @@
   {
    "name": "cast",
    "why": "a hand-written document with margin boxes, a page counter, a figure and a passed-through PNG",
-   "sha256": "63d3d90194af495f3d23dc525dc879b4dd2fb1a95814c055a083a8d923b427ed",
-   "bytes": 34217,
+   "sha256": "555d9828350e87a56ef2dad37e251e2c0c4da6f6f23cc66c3074501355dc564b",
+   "bytes": 34218,
    "cli": "same",
    "list": {
     "bytes": 89085,
@@ -35,10 +35,10 @@
   {
    "name": "cast-divided-row",
    "why": "a table row divided across pages",
-   "sha256": "b17a977dd1e5cc8d09d41f46bda908441d8de1d44c6671aee7f3a04e4a9b0ddf",
-   "bytes": 21001,
+   "sha256": "8fdb0074a80d41ae58cd13743c6e258f17678a14760fcff295d0cfa7e02d7717",
+   "bytes": 21037,
    "list": {
-    "bytes": 62981,
+    "bytes": 62998,
     "blobs": [
      "38fe21b70996fca02d9b8c74f907e02e0fe346414ec74bf87ef5de5c981ffe79"
     ]
@@ -47,19 +47,19 @@
   {
    "name": "roads",
    "why": "rotated text, a gradient with a soft mask, a radial shading, a spot ink with overprint, a CMYK ground, print marks with a bleed, a blurred shadow (the raster fallback), hyphenation, sub and superscript, internal and external links, `blackText: 100k`",
-   "sha256": "3d04b1ebf900b95258722f00ab44e178455e6edf5d3cc0f4d182f2159cea9aa7",
-   "bytes": 175062,
+   "sha256": "c82273900653299f8c47151c2295c7d2b55e698e29a7da73265649f355be271e",
+   "bytes": 173485,
    "options": {
     "blackText": "100k",
     "profile": "test/assets/default_cmyk.icc"
    },
    "list": {
-    "bytes": 34358,
+    "bytes": 34417,
     "blobs": [
      "38fe21b70996fca02d9b8c74f907e02e0fe346414ec74bf87ef5de5c981ffe79",
+     "5d169a44f27c6c030cf1f2dbe539da048a9abdfe20a5172371b8ee57b94916e1",
      "8472fa1493a024b800b67dee9424835ec0c41ab79490200ae8ec4a689fd1b9a9",
      "97735aeb3a12cf6d4c290e0f96b9f3b0a9b4dc37cab8f31bde522eb6e30802db",
-     "ad380972598e804570a326f9be6b6c5d9ec7ba58a407a44590aa913ca11bb67d",
      "af4efe28f6d311799865f325ba39184a2e978b113ca74124d60af7de22b105f4"
     ]
    }
@@ -67,8 +67,8 @@
   {
    "name": "facsimile",
    "why": "a page of another PDF, reopened by pdf-lib inside the writer",
-   "sha256": "63014ccf9b087794fcc8ef6e2ddd81f2663b87ccc8028089c3030dda1d648caa",
-   "bytes": 114988,
+   "sha256": "56d36039410bd7e648a76c5debe844fc44a19e31f72eb2db91764d4a178a3038",
+   "bytes": 114989,
    "list": {
     "bytes": 4611,
     "blobs": [
@@ -80,8 +80,8 @@
   {
    "name": "webp",
    "why": "a WebP, which the image pass decodes through the browser before the list",
-   "sha256": "efd4b579f8e75b51a63fc68fbc2b13bf8392d4994ecc91cfcd1276c4ca62dc17",
-   "bytes": 15830,
+   "sha256": "36f878c9bf6e2438c8fe91dbe50f88191198e82ff210135ade0df752d0277cc9",
+   "bytes": 15831,
    "list": {
     "bytes": 4592,
     "blobs": [
@@ -93,8 +93,8 @@
   {
    "name": "arithmetic",
    "why": "an arithmetic-coded JPEG, which the browser refuses to decode, so the image pass hands the file through",
-   "sha256": "7b23abb41e84ecbcd47a45885547f7b0838c180058555fb2ae4a2634f9c08ba1",
-   "bytes": 14315,
+   "sha256": "40cdfe8c5374fc21ec51065e5735c6e70abc7e5a77560d1530b5699a2d7aa784",
+   "bytes": 14316,
    "list": {
     "bytes": 5119,
     "blobs": [
@@ -106,8 +106,8 @@
   {
    "name": "photo",
    "why": "an opaque 8-bit RGB PNG of 255 000 pixels, which the photo rule of the image pass re-encodes through the browser before the list",
-   "sha256": "87213cd8c32962b26c3328b33c34398085f3ad0b623d71fac9781d588f2b6d98",
-   "bytes": 38429,
+   "sha256": "b45d5d8fa94b99dbdda123a1c4e045952903d9cad06be0f81afb901f8b45b57b",
+   "bytes": 38430,
    "list": {
     "bytes": 6598,
     "blobs": [
@@ -119,8 +119,8 @@
   {
    "name": "faces",
    "why": "a static TrueType face (Crimson Text Regular, `glyf`) and a static CFF face (Source Sans Pro Regular, `CFF `), neither variable nor unwrapped from WOFF2",
-   "sha256": "a06e77c787f82ee15c04fedf858e73ac57305f504c38858fc640f7a1aa376b00",
-   "bytes": 35558,
+   "sha256": "b213dc8b49eeac2cfa8c50481678a240792c3f1c2f393b412db89eb5f40e922d",
+   "bytes": 35559,
    "list": {
     "bytes": 7623,
     "blobs": [
@@ -145,8 +145,8 @@
   {
    "name": "images",
    "why": "a CMYK JPEG with the Adobe marker, a JPEG with an ICC profile, and PNGs with alpha, Adam7 interlace, a palette with `tRNS`, 16 bits a sample, 16 bits with alpha and one grey channel",
-   "sha256": "ddd98f2d2e30152ddaaeebe955f237610a460382c3359116c51455b5cf5ce149",
-   "bytes": 26570,
+   "sha256": "a61d47825783fcb9cf3ada4fe78951027f8f0d88220d5c869347f4272546e574",
+   "bytes": 26571,
    "list": {
     "bytes": 13838,
     "blobs": [
@@ -166,8 +166,8 @@
   {
    "name": "facsimile-pages",
    "why": "two pages of one facsimile file",
-   "sha256": "8715eea5cc22d1d9d3a51d9cd1e80c9ce9a2b251d480a3eb438e6253c89f8179",
-   "bytes": 111503,
+   "sha256": "57fa6703b43e4bffa6b468179bc210fbbf987abfabdd424c127dcf9993e5a0fb",
+   "bytes": 111504,
    "list": {
     "bytes": 3209,
     "blobs": [
@@ -179,8 +179,8 @@
   {
    "name": "vectors",
    "why": "an SVG marker (a form), `mix-blend-mode` inside `isolation: isolate` (an isolated group with a blend mode), an SVG `<mask>` (a soft mask), an `<hr>` (a `rect` item)",
-   "sha256": "cd76e4f67f470c31cacb271bc05230552a978f2f1e47a9e21878f57f77914740",
-   "bytes": 9167,
+   "sha256": "792ecd214ef1993fe06ca49746365a1a5935f90ffcf3442f9905495cdf61d7e0",
+   "bytes": 9168,
    "list": {
     "bytes": 8070,
     "blobs": [
@@ -191,8 +191,8 @@
   {
    "name": "pages",
    "why": "a `--pdf-page-label` run with a prefix and a start (`/PageLabels`), an outline three levels deep, a link whose text wraps (two rectangles)",
-   "sha256": "1e9e9f54cee6fbde7f6d4f5ded6c769a28f16e522bd955fc3cbfec2088d58ae2",
-   "bytes": 17849,
+   "sha256": "10c4c5ccee953fb990ee5856be7ed61c526d06e6def532c95a85a1660b1a6755",
+   "bytes": 17850,
    "list": {
     "bytes": 13711,
     "blobs": [
@@ -203,8 +203,8 @@
   {
    "name": "vector-roads",
    "why": "every vector road the first vectors document does not take, each drawn once and named by its `data-drawing` (Egildo's ruling 13 of the Rust writer): gradient strokes (patterns), `paint-order: stroke`, even-odd fills and clips, plain and stroke opacity, group opacity, luminance and alpha masks, masks over a form and over a raster fallback, a form and a raster nested in a form, a marker in a marker, a blend mode, spread methods, caps, joins and dashes, curves, `<use>` of a `<symbol>`, SVG transforms, a CMYK shading under the colour story, CSS transforms one by one and in a chain, styled borders, radii, `clip-path`, repeating and elliptical gradients, box opacity and blend",
-   "sha256": "884a29e4bdceecb58d8b7e1d3c6c8cc304c8e019702e3cc291cf00b12f2698a0",
-   "bytes": 288744,
+   "sha256": "8bd71139b6e2465719f2d54d1b9a164890ff09c2f2f59b8e30279bce4cd0c855",
+   "bytes": 288745,
    "options": {
     "profile": "test/assets/default_cmyk.icc"
    },
@@ -224,8 +224,8 @@
   {
    "name": "downsample",
    "why": "a synthetic JPEG of 4 000 by 3 000 pixels in a box three inches wide, and a synthetic PNG of 2 400 by 1 600 placed twice, in a box 40 mm wide and in one 80 mm wide, all far above 450 ppi: the image pass reduces each to 300 ppi before the list, the PNG for its largest box (the smallest resolution over its uses), and the photo rule decides what the reduced pixels become",
-   "sha256": "b9e6bb4257a6d331806b67021e7dab8638a8eccca5f9f8f74b582e212dfcfdd5",
-   "bytes": 73785,
+   "sha256": "fd1c4b3a0e7efad0ee0f0ffec7fecc7d9a42f500e5858b105a284d2c7e8259a6",
+   "bytes": 73786,
    "list": {
     "bytes": 8347,
     "blobs": [
@@ -238,8 +238,8 @@
   {
    "name": "canvas",
    "why": "a `<canvas>` figure painted by a script (a gradient, a circle, a square, three lines) with an `aria-label`: the image pass reads its pixels off the element as eight-bit RGBA, past the photo rule, and the list holds them as an image; the figure's /Alt is the label",
-   "sha256": "25fa4fc318b222e4478bcc078b421d5176c25e2499a9142a3e75313d053f32de",
-   "bytes": 143162,
+   "sha256": "c70a67ac14a7d127c75ec52b525b550eef9b32a53c858fd8c3d48415b10485a3",
+   "bytes": 143163,
    "list": {
     "bytes": 4573,
     "blobs": [
@@ -251,8 +251,8 @@
   {
    "name": "convert-text",
    "why": "a page of coloured text under `convertRgb: 'wasm'`: black, blue, red (twice), green and grey runs are converted by the vendored lcms-wasm before the list and reach it as CMYK inks, written `k`; a run with a declared ink, a tinted ground and a border are not converted",
-   "sha256": "2984b585cd02036af40e622194f10e64b475364a1ffca0ab58ea076ba40832fb",
-   "bytes": 153535,
+   "sha256": "05ba7331c8de0cdb5ec2f7c0ea234cfe6555ad1de071311728b71678abe07ed0",
+   "bytes": 153536,
    "options": {
     "convertRgb": "wasm",
     "profile": "test/assets/default_cmyk.icc"
@@ -269,8 +269,8 @@
   {
    "name": "convert-images",
    "why": "images under `convertImages: 'cmyk'`: a JPEG and a PNG far above 450 ppi (reduced, then converted), an 8-bit and a 16-bit PNG with alpha, a grey PNG, a palette PNG with `tRNS` (expanded) and a JPEG with an ICC profile are converted by the vendored lcms-wasm in the image pass and reach the list as `DeviceCMYK` samples (version 7); a CMYK JPEG is left alone",
-   "sha256": "cf5c1c9cdf4f9de961362d104e9d4aee046c4c5e699514bc69ad0ed941521756",
-   "bytes": 849046,
+   "sha256": "4cc3706f8be7468749f4fb61e8dddf7e270fb8ca8513080a81749b02af900fe3",
+   "bytes": 849047,
    "options": {
     "convertImages": "cmyk",
     "profile": "test/assets/default_cmyk.icc"
@@ -302,10 +302,6 @@
      "38fe21b70996fca02d9b8c74f907e02e0fe346414ec74bf87ef5de5c981ffe79",
      "3a6553362860271531bcfb1ce5bbcda73765ebc9267c25922bd0f985213054d1"
     ]
-   },
-   "recorded": {
-    "caster": "97ba9b9",
-    "cicero": "npm 0.1.17"
    }
   }
  ]

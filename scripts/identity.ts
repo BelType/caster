@@ -348,9 +348,14 @@ async function record(dir: string, listOut: string | null, only: Set<string> | n
   return 0;
 }
 
+/** A file without the trailer's `/ID`: a digest of the whole file, dates included, so `beltype print`'s cannot equal the door's. */
+function withoutId(bytes: Buffer): Buffer {
+  return Buffer.from(bytes.toString('latin1').replace(/\n\/ID \[ <[0-9a-f]+> <[0-9a-f]+> \]/u, ''), 'latin1');
+}
+
 function cliVerdict(doc: Doc, file: Buffer): string {
-  const cli = viaCli(doc);
-  return cli.equals(file) ? 'same' : `differs: ${describe(file, cli).split('\n')[0]}`;
+  const [ours, cli] = [withoutId(file), withoutId(viaCli(doc))];
+  return cli.equals(ours) ? 'same' : `differs: ${describe(ours, cli).split('\n')[0]}`;
 }
 
 async function check(dir: string) {
