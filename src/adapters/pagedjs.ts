@@ -15,7 +15,7 @@ import { CasterError } from '../errors.ts';
 import { PX_TO_PT } from '../coordinates/units.ts';
 import { ARTIFACT_ATTRIBUTE } from '../walk/structure.ts';
 import { TABLE_FRAGMENT_ATTRIBUTE } from '../walk/tableModel.ts';
-import { reify, GENERATED_CLASS, MARKER_CLASS } from './reify.ts';
+import { reify, GENERATED_CLASS, isMarker } from './reify.ts';
 import { ARTIFACT_WORD, groundOf } from './cicero.ts';
 import { SOURCE_ATTRIBUTE, sourceSnapshotOf } from './prepare.ts';
 import { deriveIntervals } from './intervals.ts';
@@ -190,7 +190,7 @@ export function adaptPagedjs(doc: Document, { note }: { note?: (note: Derivation
         if (own === null) {
           if (parent.closest('[data-footnote-call]')) return { sourceless: 'content', label: 'footnote call' };
           if (parent.parentElement?.classList.contains('pagedjs_hyphen')) return { sourceless: 'content', label: 'layout hyphen', text: '\u00AD' };
-          if (parent.classList.contains(MARKER_CLASS) && parent.closest('.footnote')) return { sourceless: 'content', label: "footnote number (a note's ::marker)" };
+          if (isMarker(parent) && parent.closest('.footnote')) return { sourceless: 'content', label: "footnote number (a note's ::marker)" };
           if (parent.classList.contains(GENERATED_CLASS)) return { sourceless: 'content', label: 'generated content Paged.js wrote while paginating' };
           return { sourceless: 'content', label: 'other' };
         }

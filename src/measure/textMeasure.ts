@@ -1262,6 +1262,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
             ...imageIntrinsicsOf(request, index),
             box: request.box,
             page: ownedPage(request.element),
+            within: request.element.closest('[data-beltype~="shell"]')?.getBoundingClientRect(),
             ...(chains ? { transform: chains.transformOf(request.element) } : {}),
             ...(parentChain && !isIdentityMatrix(parentChain.matrix) ? { chain: parentChain.matrix } : {}),
         });

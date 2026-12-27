@@ -12,7 +12,7 @@
 
 import { ARTIFACT_ATTRIBUTE } from '../walk/structure.ts';
 import { renderedTextNodes } from '../measure/conservation.ts';
-import { GENERATED_CLASS, MARKER_CLASS } from './reify.ts';
+import { GENERATED_CLASS, isMarker } from './reify.ts';
 
 /** The engine's `artifact` word as a selector, for a copy that is furniture (*the margins are lifted into the light DOM*, DESIGN.md S57 and *a running element's original is the element the engine hid*, S60; the artifact word). The word has one meaning, PDF's artifact, so a fixed box's copy after the first page is read like every other (S82, *an artifact is never read*). */
 const ARTIFACT_WORD_SELECTOR = '[data-beltype~="artifact"]';
@@ -170,7 +170,7 @@ function sourceless(page: number, carrier: Element, kind: 'content'|'artifact', 
  * ponytail: `reify.js` marks a `::before` and a `::after` with one class, so the two are told apart by position — `::after` is appended last. A `::before` on an element with no other content reads as `::after`; a reification that kept the pseudo's name on the span is the upgrade.
  */
 function pseudoOf(source: Element): Interval['pseudo'] {
-  if (source.classList.contains(MARKER_CLASS)) return 'marker';
+  if (isMarker(source)) return 'marker';
   if (!source.classList.contains(GENERATED_CLASS)) return null;
   return source.nextSibling ? 'before' : 'after';
 }

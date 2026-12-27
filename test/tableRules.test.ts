@@ -56,7 +56,8 @@ test('a divided collapsed table draws each rule once, where the presented page d
         const [want, got] = [rules(shown, axis, share), rules(drawn, axis, share)];
         const at = `page ${k + 1}, ${axis}: the page draws rules at ${want.map((c) => c.toFixed(1))} and the file at ${got.map((c) => c.toFixed(1))}`;
         assert.equal(got.length, want.length, at);
-        want.forEach((c, i) => assert.ok(Math.abs(c - got[i]!) <= 1.5, at));
+        // The screen puts a rule on a whole CSS pixel, two of these, and the file where the layout has it.
+        want.forEach((c, i) => assert.ok(Math.abs(c - got[i]!) <= 2.1, at));
         if (k > 0) compared += want.length;
       }
     });

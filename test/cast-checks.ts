@@ -332,7 +332,7 @@ export async function ledgerInPage(selectors: (string | null | undefined)[] = []
   for (const box of sources) {
     const inFlow = blocks.includes(box);
     for (const whole of joinedWords(box)) {
-      const parts = whole.parts.filter((part: { node: Text }) => !part.node.parentElement?.closest('.caster-generated, span.marker, span.task-state'));
+      const parts = whole.parts.filter((part: { node: Text }) => !part.node.parentElement?.closest('.caster-generated, span[data-beltype-generated="marker"], span.task-state'));
       if (!parts.length) continue;
       const first = parts[0];
       const el = first.node.parentElement as Element;
@@ -566,12 +566,12 @@ export async function generatedInPage(): Promise<Generated[][]> {
   const nextSource = (span: Element) => {
     texts.currentNode = span;
     for (let node = texts.nextNode(); node; node = texts.nextNode()) {
-      if (span.contains(node) || node.parentElement?.closest('.caster-generated, span.marker, span.task-state')) continue;
+      if (span.contains(node) || node.parentElement?.closest('.caster-generated, span[data-beltype-generated="marker"], span.task-state')) continue;
       return (root.sourcePoint(node, 0) ?? { node, offset: 0 }) as { node: Node; offset: number };
     }
     return null;
   };
-  for (const span of Array.from(document.querySelectorAll('.caster-generated, span.marker, span.task-state'))) {
+  for (const span of Array.from(document.querySelectorAll('.caster-generated, span[data-beltype-generated="marker"], span.task-state'))) {
     if (span.closest('[data-pdf-artifact], [data-beltype~="artifact"]')) continue;
     let child: Element = span;
     while (child.parentElement && child.parentElement !== root) child = child.parentElement;
@@ -1156,7 +1156,7 @@ export async function generatedAgainstRendered(): Promise<{ compared: number; di
     // A disc, circle or square marker Caster draws as the shape Blink draws, with no text, so such a marker is asked for as a shape.
     const SHAPES = new Set(['•', '◦', '■']);
     const want = Object.entries(seen as Record<string, string>).map(([kind, text]) => (kind === 'marker' && SHAPES.has(norm(text)) ? '(a shape)' : norm(text))).filter(Boolean).sort();
-    const got = Array.from(el.children).filter((c) => c.matches('.caster-generated, .marker')).map((c) => (c.matches('.marker') && !norm(c.textContent ?? '') ? '(a shape)' : norm(c.textContent ?? ''))).filter(Boolean).sort();
+    const got = Array.from(el.children).filter((c) => c.matches('.caster-generated, [data-beltype-generated="marker"]')).map((c) => (c.matches('[data-beltype-generated="marker"]') && !norm(c.textContent ?? '') ? '(a shape)' : norm(c.textContent ?? ''))).filter(Boolean).sort();
     compared++;
     if (want.join('\u0000') !== got.join('\u0000')) differ.push(`<${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''}> Chromium drew ${JSON.stringify(want)}, Caster made ${JSON.stringify(got)}`);
   }
@@ -1256,7 +1256,7 @@ export function listItemsInPage(): { key: string; x: number }[] {
     let first: Text | null = null;
     let text = '';
     for (let node = walker.nextNode() as Text | null; node && text.length < 40; node = walker.nextNode() as Text | null) {
-      if (node.parentElement?.closest('.marker, .caster-generated, .task-state')) continue;
+      if (node.parentElement?.closest('[data-beltype-generated="marker"], .caster-generated, .task-state')) continue;
       if (!first && node.data.trim()) first = node;
       if (first) text += node.data;
     }

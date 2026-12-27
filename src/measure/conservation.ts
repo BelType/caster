@@ -110,6 +110,13 @@ export function lineTop(top: number, height: number, element: Element): number {
   return top + (height > lineHeight ? Math.round((height - lineHeight) / 2 + 0.01) : 0);
 }
 
+/** The slice wrapper around the element, where its box begins above it: the wrapper's top is then the head. A first slice has no head of its own. */
+export function sliceAbove(element: Element): Element|null {
+  const shell = element.closest('[data-beltype~="shell"]');
+  const box = shell?.firstElementChild;
+  return box && box.getBoundingClientRect().top < shell!.getBoundingClientRect().top - 0.01 ? shell : null;
+}
+
 /** Whether a client rectangle of `element`'s text is inside R5's clip: it overlaps the page box and its line begins above the cut, and inside a painted slice it belongs to the page that holds the top of its line, so a line the wrapper's top divides is on one page and not two (*the slice wrapper's clip*, S69). */
 export function inClip(clip: NonNullable<RenderedText['clip']>, rect: DOMRect, element: Element): boolean {
   const top = lineTop(rect.top, rect.height, element);
@@ -151,7 +158,7 @@ export function renderedTextNodes(strip: PageStrip, skip?: (node: Text) => boole
     const page = strip.pageElements.indexOf(pageElement);
     const clip = strip.inMargin?.(parent) || outsideFlow(parent, container, outside) ? null : clips[page] ?? null;
     // Inside a painted slice the wrapper's top is the head (*the slice wrapper's clip*, S69).
-    const sliceTop = clip ? parent.closest('[data-beltype~="shell"]')?.getBoundingClientRect().top : undefined;
+    const sliceTop = clip ? sliceAbove(parent)?.getBoundingClientRect().top : undefined;
     range.selectNodeContents(text);
     const rects = [...range.getClientRects()];
     const own: RenderedText['clip'] = clip && sliceTop !== undefined ? { ...clip, sliceTop } : clip;

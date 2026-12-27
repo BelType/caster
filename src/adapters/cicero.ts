@@ -249,6 +249,11 @@ export function isEngineMark( element: Element) {
   return ENGINE_MARKS.some((word) => hasWordOn(element, word));
 }
 
+/** The engine's `sourceOf` answer. Its wrapper round a sliced box (`shell`) is a copy of nothing the author wrote, so the box inside it is the one asked. */
+function askedSource(root: CiceroRoot, element: Element): Element|null {
+  return root.sourceOf?.(element) ?? (hasWordOn(element, 'shell') && element.children.length === 1 ? root.sourceOf?.(element.children[0]!) ?? null : null);
+}
+
 /**
  * Element-by-element pairing (*a continuation mirrors its source element by element*, S29): every element under a clone, paired with its twin under the original the clone is a fragment of — a continuation and a first fragment alike, since *the engine stopped showing the original* (S47) made both clones.
  *
@@ -270,7 +275,8 @@ export function pairTrees(clone: Element, source: Element, twins: Map<Element,El
   const pair = (cloneEl: Element, twin: Element) => {
     // A box Cicero kept and did not display (*a box Cicero kept and did not display is on no page*, S67): since *every branch gets a place* (2026-09-21) a box outside a fragment's interval stays in the clone, in its place among its siblings, with the word `away` (the engine's `display: none`) and its text emptied, so that the author's structural selectors read on every page what they read in the source. It is on this page in no sense the printer cares about, so it gets no twin and nothing under it does — paired, it reached the structure tree as an element with no content, and a heading among them refused the export as a destination no page could name. Its siblings still align by position, which is why the count below goes on including it.
     if (isNotDisplayed(cloneEl)) return;
-    if (cloneEl.tagName !== twin.tagName && cloneEl.children.length === 1 && isEngineMark(cloneEl)) {
+    // The slice wrapper is a `<div>`, so it is told by its word before any tag is compared: a sliced `<div>` has its tag.
+    if (hasWordOn(cloneEl, 'shell') && cloneEl.children.length === 1) {
       pair(cloneEl.children[0], twin);
       return;
     }
@@ -347,15 +353,14 @@ export function isFixedClone( element: Element) {
 export function pairContinuation(clone: Element, page: StripPage, pages: StripPage[], root?: CiceroRoot): { source: Element; sourcePage: number; } {
   const pos = posOf(clone);
   const sourceOf = root?.sourceOf ? ( el: Element) => (root as CiceroRoot).sourceOf?.(el) ?? null : null;
-  // A painted monolith's continuation is the engine's `shell` wrapper around the box (`fragments.js`' painted shell), and an engine mark is a copy of nothing — so the box inside it is the one asked.
-  const original = sourceOf ? sourceOf(clone) ?? (hasWordOn(clone, 'shell') && clone.children.length === 1 ? sourceOf(clone.children[0]) : null) : null;
+  const original = sourceOf ? askedSource(root!, clone) : null;
   let candidate: { source: Element; sourcePage: number; }|null = null;
   for (let i = page.index - 1; i >= 0 && !candidate; i--) {
     for (const node of pages[i].flow) {
       // A continuation or a fixed box's per-page copy can be nobody's source. A composed block's clone can (*M4 was three defects*, S43): in the composed mode every block on a page is a `fragment` clone and its original is unassigned, so skipping every fragment left a continuation with no source on any page.
       if (isContinuation(node) || isFixedClone(node)) continue;
       if (sourceOf) {
-        if (original && (sourceOf(node) ?? node) === original) candidate = { source: node, sourcePage: i };
+        if (original && (askedSource(root!, node) ?? node) === original) candidate = { source: node, sourcePage: i };
         continue;
       }
       if (pos !== null) {
@@ -405,11 +410,15 @@ export function verifyPartitions(pages: StripPage[], strip: CiceroRoot) {
       }
       continue;
     }
-    const all = joinedWords(whole);
+    // The boxes the engine shows in a slice, by their originals. Such a box is a block in its wrapper, so it ends a word wherever it is read.
+    const boxOf = (element: Element) => strip.sourceOf?.(element) ?? element;
+    const sliced = new Set(!strip.sourceOf ? [] : [source, ...clones].flatMap((fragment) => [fragment, ...fragment.querySelectorAll('[data-beltype~="shell"]')]).filter((e) => hasWordOn(e, 'shell') && e.children.length === 1).map((e) => boxOf(e.children[0]!)));
+    const bounded = (element: Element) => sliced.has(boxOf(element)) ? 'walk' as const : undefined;
+    const all = joinedWords(whole, bounded);
     if (!isFirstFragment(source)) {
       // The source is the original itself, shown whole with its tail under the engine's clip — a carried parallel flow, which Cicero has not yet made an interval. Its continuations are still tails, and that is still the property to check.
       for (const clone of clones) {
-        const tail = joinedWords(clone);
+        const tail = joinedWords(clone, bounded);
         if (!isSuffix(tail, all)) refuse(`has a continuation that is not a tail of it — ${tail.length} word(s) against ${all.length}, beginning ${JSON.stringify(tail[0] ?? '')}`);
       }
       continue;
@@ -422,14 +431,27 @@ export function verifyPartitions(pages: StripPage[], strip: CiceroRoot) {
      */
     // A painted slice is the whole box on every page, the page's clip showing a part of it (the shell, `fragments.js`; *the slice wrapper's clip*, S69), so its words are counted once: each fragment holds the block's words, and what a page shows of them is the placement's clip.
     if (clones.every((c) => hasWordOn(c, 'shell'))) {
-      for (const words of [source, ...clones].map(joinedWords)) {
+      for (const words of [source, ...clones].map((c) => joinedWords(c, bounded))) {
         if (words.length !== all.length || words.some((w, i) => w !== all[i])) refuse(`is a painted slice and a fragment of it holds ${words.length} word(s) where the block holds ${all.length}`);
       }
       continue;
     }
     const owed = new Map<any, any>();
     for (const w of all) owed.set(w, (owed.get(w) ?? 0) + 1);
-    const lists = [source, ...clones].map(joinedWords);
+    // A sliced box holds all its words in every slice, so they are counted where it is met first. Every later slice has to hold the same ones, and is then left out.
+    const counted = new Set<Element>();
+    const once = (element: Element) => {
+      const box = boxOf(element);
+      if (!sliced.has(box) || isNotDisplayed(element)) return undefined;
+      if (!counted.has(box)) { counted.add(box); return 'walk' as const; }
+      const has = joinedWords(element, bounded);
+      const holds = joinedWords(box, bounded);
+      for (let i = 0; i < Math.max(has.length, holds.length); i++) {
+        if (has[i] !== holds[i]) refuse(`holds a box cut by the page edge, and a later part of it has ${JSON.stringify(has[i] ?? '')} where the box has ${JSON.stringify(holds[i] ?? '')}`);
+      }
+      return 'skip' as const;
+    };
+    const lists = [source, ...clones].map((c) => joinedWords(c, once));
     for (const words of lists) for (const w of words) owed.set(w, (owed.get(w) ?? 0) - 1);
     // A word divided at the cut is one word (*a word divided at the cut is one word*, S70). Since *a line inside a word is a break point* the engine may end a fragment inside a word, and since *the hyphen is written at the cut* the fragment's half then carries the hyphenation character the browser drew. The halves, over-printed as words the block never held, are folded back into the one word the block owes. A word can take more than two pages, so a fragment that holds one word only passes it on to the next, and a page with only a picture holds none.
     const worded = lists.filter((words) => words.length);
@@ -471,7 +493,7 @@ export function verifyPartitions(pages: StripPage[], strip: CiceroRoot) {
  */
 function originalOf(source: Element, originals: Element[], root: CiceroRoot): Element|null {
   if (!isFragment(source)) return source;
-  if (root.sourceOf) return root.sourceOf(source);
+  if (root.sourceOf) return askedSource(root, source);
   const pos = posOf(source);
   if (pos !== null) return originals.find((el) => posOf(el) === pos) ?? null;
   const sameTag = originals.filter((el) => el.tagName === source.tagName);
@@ -479,7 +501,7 @@ function originalOf(source: Element, originals: Element[], root: CiceroRoot): El
 }
 
 /** The word space, as `packages/engine-cicero/src/fragments.js`'s own `joinedWords` defines it: maximal non-whitespace runs of the subtree's joined text, where a run crosses a text-node or inline-element seam and never a non-inline one (`word-space.js`'s `isInlineBox`: the computed `display` starts with `inline`, and an element that cannot be asked joins). Restated here rather than imported, because importing it would make the printer depend on an engine's interior — the property Caster exists to avoid. If the two ever drift, the verification above is what says so, loudly — and it did (*M4 was three defects*, S43): this used to be `textContent.split(/\s+/)`, which fuses KaTeX's absolutely-positioned MathML half onto the HTML half as one word, so a cut resuming at a formula paired its continuation against a token the source never had. */
-export function joinedWords(root: Element): string[] {
+export function joinedWords(root: Element, box?: (element: Element) => 'walk'|'skip'|undefined): string[] {
   const words: string[] = [];
   let open = false;
   const win = root.ownerDocument?.defaultView;
@@ -504,14 +526,15 @@ export function joinedWords(root: Element): string[] {
         if (isCopiedPerPage(child as Element)) continue;
         // A `<br>` ends a word. One the Compositor wrote inside a word (`break`) does not.
         if ((child as Element).localName === 'br' && !hasWordOn((child as Element), 'break')) open = false;
-        const inline = joins((child as Element));
+        const sliced = box?.(child as Element);
+        const inline = !sliced && joins((child as Element));
         if (!inline) open = false;
-        walk(child);
+        if (sliced !== 'skip') walk(child);
         if (!inline) open = false;
       }
     }
   };
-  walk(root);
+  if (box?.(root) !== 'skip') walk(root);
   return words;
 }
 

@@ -119,6 +119,8 @@ export type PlaceOptions = {
   objectFit?: string;
   /** *a rectangle belongs to the page its node was assigned to* (DESIGN.md S27): the page the engine assigned the element to. Named, the box is expressed against that page; omitted, the box's own origin decides. */
   page?: number|null;
+  /** The slice wrapper the element stands in: only what is inside it from top to foot is painted on this page. */
+  within?: DOMRect;
 };
 
 /** The kappa that makes four cubic Béziers a circle to within a thousandth of a radius. */
@@ -345,6 +347,15 @@ export function placeImage(element: HTMLElement, containerRect: DOMRect, options
   const objectPosition = style.objectPosition || '50% 50%';
   const { rect: imageRect, overflows } = fitRect(box, displayed[0], displayed[1], objectFit, objectPosition);
 
+  // A sliced box is painted again on every page it crosses, and its wrapper clips it on the block axis alone.
+  let shown = box;
+  if (options.within) {
+    const wrapper = pageRectOf(options.within, containerRect, options.page ?? null);
+    const y = Math.max(box.y, wrapper.yPx);
+    const h = Math.max(0, Math.min(box.y + box.h, wrapper.yPx + wrapper.hPx) - y);
+    if (y > box.y + 0.01 || h < box.h - 0.01) shown = { ...box, y, h };
+  }
+
   const radii = borderRadii(style, box, { top, right, bottom, left });
   const rounded = radii.some((r) => r > 0);
 
@@ -367,11 +378,11 @@ export function placeImage(element: HTMLElement, containerRect: DOMRect, options
   const cm = roundMatrix(mul(mul(mul(mul(exif, m0), t), chain), pixelsToPage));
 
   const toPage = mul(mul(t, chain), pixelsToPage);
-  const clipBoxPx = box;
+  const clipBoxPx = shown;
   let clipPath: PathSegment[]|undefined;
   let clipReason: string|undefined;
-  if (overflows || rounded) {
-    clipReason = [overflows ? `object-fit: ${objectFit} overflows the content box` : '', rounded ? 'border-radius' : '']
+  if (overflows || rounded || shown !== box) {
+    clipReason = [overflows ? `object-fit: ${objectFit} overflows the content box` : '', rounded ? 'border-radius' : '', shown !== box ? 'the slice wrapper cuts it' : '']
       .filter((r) => r !== '')
       .join(' and ');
     clipPath = boxPath(clipBoxPx, radii).map((segment) => {
@@ -408,7 +419,7 @@ export function placeImage(element: HTMLElement, containerRect: DOMRect, options
 
   return {
     page: paged.page,
-    contentBoxPx: box,
+    contentBoxPx: shown,
     imageRectPx: imageRect,
     paintedRectPt,
     ...(clipPath
