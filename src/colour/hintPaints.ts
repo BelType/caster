@@ -20,21 +20,11 @@
 import { elementColor, readHint, BORDER_SIDE_PROPERTIES } from './colorHints.ts';
 import { domOrderOf, domPathOf, pageRectOf } from '../measure/textMeasure.ts';
 import { CasterError } from '../errors.ts';
+import { parseCssColor } from '../vectors/vector.ts';
 
 import type { ElementColor } from './colorHints.ts';
 import type { ArtifactDescriptor } from '../walk/structure.ts';
 import type { MeasuredPaint, PaintRequest } from '../measure/textMeasure.ts';
-
-/**
- * `rgb(204, 0, 0)` and friends, as PDF `rg` operands.
- *
- * @throws {CasterError} A value with fewer than three numbers in it.
- */
-function parseRgb(color: string): [number,number,number] {
-  const numbers = color.match(/[\d.]+/g);
-  if (!numbers || numbers.length < 3) throw new CasterError(`hintPaints: cannot parse colour ${color}`);
-  return [Number(numbers[0]) / 255, Number(numbers[1]) / 255, Number(numbers[2]) / 255];
-}
 
 /** The rectangles the hints asked for, already measured, and the artifact each is. */
 export type HintPaintResult = {
@@ -59,7 +49,7 @@ function borderWidths(style: CSSStyleDeclaration): [number,number,number,number]
  * @remarks
  * `blocks` and `paints` are the sets `measureText` will be handed, and they are passed in rather than rediscovered so the DOM index a rectangle carries is on the same scale as the one a paragraph carries. An element that declares a hint but contains no measured block has nothing to sit behind and is an error rather than a rectangle at an invented position.
  *
- * @throws {CasterError} An element that declares a hint and contains no measured block; a computed colour {@link parseRgb} cannot read.
+ * @throws {CasterError} An element that declares a hint and contains no measured block; a computed colour {@link parseCssColor} cannot read.
  */
 export function hintPaints(container: HTMLElement, blocks: HTMLElement[], paints: PaintRequest[]): HintPaintResult {
   const containerRect = container.getBoundingClientRect();
@@ -98,7 +88,7 @@ export function hintPaints(container: HTMLElement, blocks: HTMLElement[], paints
         path: artifactPath,
         domIndex,
         ...pageRectOf(box, containerRect),
-        rgb: parseRgb(cssColor),
+        rgb: parseCssColor(cssColor).rgb,
         color: cssColor,
         target,
         ...(color.declared ? { hint: color.declared } : {}),

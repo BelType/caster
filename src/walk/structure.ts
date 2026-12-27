@@ -28,7 +28,8 @@ import { paintsDecoration } from '../vectors/cssBoxes.ts';
 import { SHAPE_ATTRIBUTE } from '../vectors/listMarkers.ts';
 import { assignHeaders, scopeNameOf } from './tableHeaders.ts';
 import { buildTableModel, isRepeated, regularityOf, TABLE_FRAGMENT_ATTRIBUTE } from './tableModel.ts';
-import { alphaField, alphaOf, domPathOf, pageRectOf } from '../measure/textMeasure.ts';
+import { parseCssColor } from '../vectors/vector.ts';
+import { alphaField, domPathOf, pageRectOf } from '../measure/textMeasure.ts';
 import { hiddenLine, lineWindows } from '../measure/conservation.ts';
 import { UnknownElementError, CasterError } from '../errors.ts';
 
@@ -291,17 +292,6 @@ const KEEP_WHEN_EMPTY = new Set(['TH', 'TD']);
  * `<del>`, `<s>` and `<ins>` are edits; `<mark>` is a highlight; `<u>` and `<i>` and `<b>` and `<small>` are presentational; `<cite>`, `<var>`, `<samp>`, `<time>`, `<data>`, `<bdi>`, `<bdo>` and `<ruby>` each mean something HTML can say and neither standard namespace has a type for. None of them earns an element of its own, and inventing one would fail ISO 14289-2:2024 8.2.4 t1. `<em>`, `<strong>`, `<abbr>`, `<sub>`, `<sup>`, `<code>`, `<kbd>` and `<q>` are not here: each has its own branch, because each carries something a `Span` has to be told or is a type of its own (`<code>` a `Code`, `<q>` a `Quote`, in the PDF 1.7 namespace).
  */
 const INLINE_SPANS = new Set(['DEL', 'S', 'INS', 'MARK', 'U', 'I', 'B', 'SMALL', 'CITE', 'VAR', 'SAMP', 'TIME', 'DATA', 'BDI', 'BDO', 'RUBY', 'RT', 'RP', 'WBR', 'DFN']);
-/**
- * `rgb(204, 0, 0)` and friends, as PDF `rg` operands.
- *
- * @throws {CasterError} A value with fewer than three numbers in it.
- */
-function parseRgb(color: string): [number,number,number] {
-    const numbers = color.match(/[\d.]+/g);
-    if (!numbers || numbers.length < 3)
-        throw new CasterError(`caster: cannot parse colour ${color}`);
-    return [Number(numbers[0]) / 255, Number(numbers[1]) / 255, Number(numbers[2]) / 255];
-}
 /**
  * The artifact kind an element declares, or null.
  *
@@ -1164,9 +1154,9 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
             const style = getComputedStyle(element);
             if ((element.textContent ?? '').trim() !== '')
                 block((element as HTMLElement), `artifact:${kind}`, descriptor.path);
-            // A transparent box paints nothing, and a translucent one paints at its alpha (*transparent text is invisible text*, S110); `parseRgb` drops the alpha, so it is read beside it.
-            if (kind === 'layout' && alphaOf(style.backgroundColor) > 0)
-                paints.push({ path: descriptor.path, element: (element as HTMLElement), rgb: parseRgb(style.backgroundColor), ...alphaField(style.backgroundColor) });
+            // A transparent box paints nothing, and a translucent one paints at its alpha (*transparent text is invisible text*, S110);
+            if (kind === 'layout' && parseCssColor(style.backgroundColor).alpha > 0)
+                paints.push({ path: descriptor.path, element: (element as HTMLElement), rgb: parseCssColor(style.backgroundColor).rgb, ...alphaField(style.backgroundColor) });
             // An artifact is outside the tree entirely, and so is everything in it — but it is still painted, so an image inside one is collected here and owned by the artifact. That is what a logo in a running header is: the same XObject on every page, never a Figure, never in the tree, and never asked for an /Alt it has no business carrying. The artifact itself is one of them when it is the `<img>`: a running element written as the bare image (`running-image.test.ts`).
             for (const inner of [...(element instanceof HTMLImageElement ? [element] : []), ...element.querySelectorAll('img')]) {
                 pushImage({
@@ -1305,8 +1295,8 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
             const descriptor: ArtifactDescriptor = artifact((element as HTMLElement), 'layout');
             // A rule in a transparent colour paints nothing, and a translucent one paints at its alpha (S110).
             const ruleColor = getComputedStyle(element).borderTopColor;
-            if (alphaOf(ruleColor) > 0)
-                paints.push({ path: descriptor.path, element: (element as HTMLElement), rgb: parseRgb(ruleColor), ...alphaField(ruleColor) });
+            if (parseCssColor(ruleColor).alpha > 0)
+                paints.push({ path: descriptor.path, element: (element as HTMLElement), rgb: parseCssColor(ruleColor).rgb, ...alphaField(ruleColor) });
             return;
         }
         if (tag === 'BR')

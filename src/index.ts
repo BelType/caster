@@ -594,7 +594,7 @@ export async function print(input: PrintInput, given: GivenOptions = {}): Promis
       ...(written.colour ? { color: colourWith(displayList, written.colour, originAt, (at) => convertedRuns.has(originAt(at).run), conversion) } : {}),
       paint: written.paint,
       paintOrder: order.order,
-      deferred: [...boxes.deferred, ...grid.deferred, ...svg.deferred, ...decorations.deferred],
+      deferred: [...boxes.deferred, ...grid.deferred, ...svg.deferred, ...decorations.deferred, ...measurement.deferred],
       rasterDpi: options.rasterDpi,
       vectorNotes: {
         paintOrderMode: options.paintOrder,

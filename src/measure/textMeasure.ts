@@ -24,6 +24,7 @@ import { placeImage } from '../images/imagePlace.ts';
 import { activeFrame, toLocal, toLocalOn, toLocalY } from '../coordinates/frame.ts';
 import { beginChains, invert, inverseRectOf, isIdentityMatrix } from '../coordinates/ctm.ts';
 import { colorKey } from '../colour/colorHints.ts';
+import { isCssColor, parseCssColor } from '../vectors/vector.ts';
 import { clusterMetrics, splitForRaster } from './emoji.ts';
 import { hiddenLine, lineTop, lineWindows } from './conservation.ts';
 import { presentedChildren } from '../walk/paintOrder.ts';
@@ -37,7 +38,7 @@ import type { Matrix, PlacedImage } from '../images/imagePlace.ts';
 import type { PagedRect } from '../coordinates/frame.ts';
 import type { ChainContext } from '../coordinates/ctm.ts';
 import type { ElementColor, OverprintMode, ResolvedColor } from '../colour/colorHints.ts';
-import type { TextDecoration } from '../vectors/cssBoxes.ts';
+import type { DeferredRecord, TextDecoration } from '../vectors/cssBoxes.ts';
 import type { SvgTextRequest } from '../vectors/svgGeometry.ts';
 import type { ClipSpec, MeasuredVector, VectorRequest } from '../vectors/vector.ts';
 
@@ -416,6 +417,8 @@ export type MeasureResult = {
   /** The embedded programs the document needs, in first-use order: one per `(face, coordinates)` pair. A document with no variable faces has exactly one entry per face and `instanceKey` equal to `faceId`. */
   usedInstances: { instanceKey: string; faceId: string; url: string; coords: Coords }[];
   pageCount: number;
+  /** What the text asks for and this printer does not paint, for the report's `deferred`. */
+  deferred: DeferredRecord[];
   /** *the conservation of words* (S61): every text node a block's own walk reached and cut into words — what the conservation check reads, so that "the measurement was handed this text" is the measurement's own word. A node reached and then lawfully dropped (R5's clipped tail) is claimed; a node no block ever reached is not. */
   claimed: Set<Text>;
   containerScrollWidthPx: number;
@@ -525,31 +528,41 @@ function refuseMissingSmallCaps(face: FaceDescriptor, features: readonly string[
  * The two are computed differently — the line's from the text face's canvas ascent, the cluster's from the colour face's — so they agree to within the rounding of two font metrics rather than exactly. A whole pixel is far more than that and far less than a line.
  */
 const BASELINE_TOLERANCE_PX = 1;
-/**
- * `rgb(204, 0, 0)` and friends, as PDF `rg` operands.
- *
- * @throws {CasterError} The string holds fewer than three numbers.
- */
-function parseRgb(color: string): [number,number,number] {
-    const numbers = color.match(/[\d.]+/g);
-    if (!numbers || numbers.length < 3)
-        throw new CasterError(`caster: cannot parse colour ${color}`);
-    return [Number(numbers[0]) / 255, Number(numbers[1]) / 255, Number(numbers[2]) / 255];
-}
-/**
- * A computed colour's alpha: the fourth number of `rgba(…)`, 1 for `rgb(…)`.
- *
- * @remarks
- * {@link parseRgb} keeps the first three numbers and drops this one, which is how `color: transparent`, computed `rgba(0, 0, 0, 0)`, printed black (*transparent text is invisible text*, S110).
- */
-export function alphaOf(color: string): number {
-    const numbers = color.startsWith('rgba(') ? color.match(/[\d.]+/g) : null;
-    return numbers && numbers.length >= 4 ? Number(numbers[3]) : 1;
-}
-/** `{ alpha }` where a computed colour is not opaque, nothing where it is. */
+/** `{ alpha }` where a computed colour is not opaque, nothing where it is (*transparent text is invisible text*, S110). */
 export function alphaField(color: string): { alpha?: number } {
-    const alpha = alphaOf(color);
+    const { alpha } = parseCssColor(color);
     return alpha < 1 ? { alpha } : {};
+}
+/** What a run's glyphs are filled with: the CSS colour, its sRGB value, and the alpha where it is not opaque. */
+function inkOf(color: string, opacity = 1): { color: string; rgb: [number, number, number]; alpha?: number } {
+    const { rgb, alpha } = parseCssColor(color);
+    return { color, rgb, ...(alpha * opacity < 1 ? { alpha: alpha * opacity } : {}) };
+}
+/** Tells the report about one thing an element asks for and this printer does not paint; said once per element and feature. */
+type Note = (path: string, feature: string, paintedAs: string) => void;
+/** The properties of a text's style that are read and not painted (spec 003, requirement 17). */
+function noteUnpainted(style: CSSStyleDeclaration, path: string, note: Note): void {
+    if (style.textShadow !== 'none') note(path, 'text-shadow', 'nothing: the text is painted without its shadow');
+    const adjust = style.getPropertyValue('font-size-adjust');
+    if (adjust !== '' && adjust !== 'none') note(path, 'font-size-adjust', 'nothing: the glyphs are set at the font-size as written');
+}
+/** A HTML run's ink: the fill, or the stroke's colour where the fill shows nothing, so an outlined word does not vanish. */
+function htmlInk(style: CSSStyleDeclaration, path: string, note: Note): { color: string; rgb: [number, number, number]; alpha?: number } {
+    // Chromium paints a run's glyphs in `-webkit-text-fill-color`, which computes to `color` where it is unset (S110).
+    const fill = inkOf(style.webkitTextFillColor || style.color);
+    if (!(parseFloat(style.webkitTextStrokeWidth) > 0) || parseCssColor(style.webkitTextStrokeColor).alpha === 0) return fill;
+    const outlineOnly = fill.alpha === 0;
+    note(path, '-webkit-text-stroke', outlineOnly ? "the glyphs filled in the stroke's colour" : 'nothing: the glyphs are filled and not stroked');
+    return outlineOnly ? inkOf(style.webkitTextStrokeColor) : fill;
+}
+/** An SVG word's ink, by the same rule over `fill`, `fill-opacity` and `stroke`. A `url()` paint is not followed: the text takes its `color`. */
+function svgInk(paint: CSSStyleDeclaration, path: string, note: Note): { color: string; rgb: [number, number, number]; alpha?: number } {
+    if (paint.fill.startsWith('url(')) note(path, 'fill: url() on SVG text', "the text's color");
+    const fill = inkOf(paint.fill === 'none' || isCssColor(paint.fill) ? paint.fill : paint.color, Number(paint.fillOpacity));
+    if (paint.stroke === 'none' || !(parseFloat(paint.strokeWidth) > 0)) return fill;
+    const outlineOnly = fill.alpha === 0 && isCssColor(paint.stroke);
+    note(path, 'stroke on SVG text', outlineOnly ? "the glyphs filled in the stroke's colour" : 'nothing: the glyphs are filled and not stroked');
+    return outlineOnly ? inkOf(paint.stroke, Number(paint.strokeOpacity)) : fill;
 }
 const ascentCache = new Map<any, any>();
 /**
@@ -995,6 +1008,9 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
     const neutralHeightPx: number[] = [];
     /** The segments that end in a hyphen Blink drew: its hyphen is the last glyph and carries no letter-spacing, so it is no part of the trailing-spacing vote. */
     const hyphenated = new Set<number>();
+    const deferred = new Map<string, DeferredRecord>();
+    const note: Note = (path, feature, paintedAs) => void deferred.set(`${path}\n${feature}`, { path, feature, paintedAs });
+    const noted = new Set<Element>();
     const windowOf = lineWindows(container);
     const clipMemo = new Map<Element, Map<number, ClipSpec[]>>();
     const clipsOfCached = (parent: Element, page: number, chain: Matrix|null): ClipSpec[] => {
@@ -1027,6 +1043,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                 if (!parent)
                     throw new CasterError('caster: text node without a parent element');
                 const style = getComputedStyle(parent);
+                if (!noted.has(parent)) { noted.add(parent); noteUnpainted(style, pathOf(parent), note); }
                 const sizePx = parseFloat(style.fontSize);
                 const letterSpacingPx = style.letterSpacing === 'normal' ? 0 : parseFloat(style.letterSpacing);
                 const features = featureTagsFor(style, letterSpacingPx, { element: pathOf(parent) });
@@ -1138,10 +1155,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                             instanceKey,
                             url: match.face.url,
                             sizePx,
-                            // Chromium paints a run's glyphs in `-webkit-text-fill-color`, which computes to `color` where it is unset (S110).
-                            color: style.webkitTextFillColor || style.color,
-                            rgb: parseRgb(style.webkitTextFillColor || style.color),
-                            ...alphaField(style.webkitTextFillColor || style.color),
+                            ...htmlInk(style, pathOf(parent), note),
                             ...(declaredColor?.declared ? { hint: declaredColor.declared } : {}),
                             ...(declaredColor?.color ? { colorHint: declaredColor.color } : {}),
                             ...(declaredColor?.overprint ? { overprint: declaredColor.overprint } : {}),
@@ -1230,6 +1244,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
             familyOf,
             coordsOf,
             domIndex: (domIndexOf.get(request.element) as number),
+            note,
         });
     }
     const vectors: MeasuredVector[] = vectorRequests.map((request) => ({
@@ -1324,6 +1339,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
         usedInstances: [...usedInstances.values()],
         claimed,
         pageCount: pageCountOf(segments, paints, images, vectors, emoji),
+        deferred: [...deferred.values()],
         containerScrollWidthPx: container.scrollWidth,
         trailingLetterSpacing,
         trailingSamples,
@@ -1404,6 +1420,7 @@ function groupLines(segments: MeasuredSegment[]): MeasuredLine[] {
             run.features.join(',') === segment.features.join(',') &&
             run.sizePx === segment.sizePx &&
             run.color === segment.color &&
+            run.alpha === segment.alpha &&
             // E8 (`colour.md`): two segments the browser painted the same colour are still two runs when one of them declares a CMYK or spot hint and the other does not, because the operator that opens them is a different operator.
             colorKey(run.colorHint) === colorKey(segment.colorHint) &&
             run.overprint === segment.overprint &&
@@ -1474,7 +1491,7 @@ export function svgWords(element: SVGTextContentElement, rendered: string): { st
  *
  * @throws {CasterError} The rendered character count disagrees with `getNumberOfChars()`, or no face in the family matches.
  */
-function measureSvgText(request: SvgTextRequest, ctx: { claimed: Set<Text>; container: HTMLElement; containerRect: DOMRect; table: FaceDescriptor[]; paragraphs: MeasuredParagraph[]; segments: MeasuredSegment[]; usedInstances: Map<string,{ instanceKey: string; faceId: string; url: string; coords: Coords; }>; familyOf: (parent: Element,request: FaceRequest) => string; coordsOf: (parent: Element,face: FaceDescriptor) => Coords; domIndex: number; }) {
+function measureSvgText(request: SvgTextRequest, ctx: { claimed: Set<Text>; container: HTMLElement; containerRect: DOMRect; table: FaceDescriptor[]; paragraphs: MeasuredParagraph[]; segments: MeasuredSegment[]; usedInstances: Map<string,{ instanceKey: string; faceId: string; url: string; coords: Coords; }>; familyOf: (parent: Element,request: FaceRequest) => string; coordsOf: (parent: Element,face: FaceDescriptor) => Coords; domIndex: number; note: Note; }) {
     const element = request.element;
     const rendered = (element.textContent ?? '').replace(/\s+/gu, ' ').trim();
     if (rendered === '')
@@ -1548,7 +1565,6 @@ function measureSvgText(request: SvgTextRequest, ctx: { claimed: Set<Text>; cont
         const { start, end } = match2;
         const paint = getComputedStyle(owners[start] ?? element);
         const { sizePx, letterSpacingPx, features, match, coords, instanceKey, upem, style: own } = font(owners[start] ?? element);
-        const color = paint.fill && paint.fill.startsWith('rgb') ? paint.fill : paint.color;
         const first = element.getStartPositionOfChar(start);
         const last = element.getEndPositionOfChar(end - 1);
         // `getStartPositionOfChar` answers the alignment point, before `dominant-baseline` or `alignment-baseline` moved the glyphs; `getExtentOfChar` answers the moved cell, whose top is the alphabetic baseline less the ascent. Measured 2026-11-07 on Chromium: 16px sans-serif at y=100 starts at 100 under every baseline, its cell's top at 86 under `alphabetic`, 91 under `central`, 90.19 under `middle`. Mermaid centres every sequence-diagram label this way.
@@ -1556,6 +1572,7 @@ function measureSvgText(request: SvgTextRequest, ctx: { claimed: Set<Text>; cont
         const shift = aligned ? element.getExtentOfChar(start).y + ascentPx(`${own.fontStyle} ${own.fontWeight} ${own.fontSize} "${match.face.family}"`) - first.y : 0;
         const [startX, startY] = apply(placed, first.x, first.y + shift);
         const [endX] = apply(placed, last.x, last.y + shift);
+        noteUnpainted(paint, request.domPath, ctx.note);
         refuseMissingSmallCaps(match.face, features, match2.text, { element: request.domPath });
         const shaped = shapeWord(match.face.url, match2.text, sizePx, features, undefined, shaperVariations(coords));
         ctx.segments.push({
@@ -1575,9 +1592,7 @@ function measureSvgText(request: SvgTextRequest, ctx: { claimed: Set<Text>; cont
             instanceKey,
             url: match.face.url,
             sizePx,
-            color,
-            rgb: parseRgb(color),
-            ...alphaField(color),
+            ...svgInk(paint, request.domPath, ctx.note),
             element,
             letterSpacingPx,
             xPx: startX - columnOffset,
