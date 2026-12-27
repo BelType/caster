@@ -15,9 +15,9 @@
  *
  * 3. **A pseudo that reads a value the engine has not delivered yet waits** (*a pseudo that reads a value the engine delivers is made real after the run*, DESIGN.md S79). Cicero rewrites `target-counter()`, `target-counters()` and `target-text()` into `var(--beltype-read-…, "")` and delivers the values while it runs, so before the run `getComputedStyle` answers the fallback: `"Figura " target-counter(…)` reads `"Figura "` and a lone `target-counter(…)` reads nothing, and a span frozen from either shows the screen's words with the screen's number missing. `reify(doc, { defer: true })` — the first moment's call — leaves such a pseudo native; the second moment, after the run, takes it with the values in. A pseudo is known to read one by asking the browser: every `--beltype-read-*` name the sheets mention is set to a sentinel on the element, and a pseudo whose computed `content` moves has no value of its own yet.
  *
- * The page's own two counters wait as well. `counter(page)` and `counter(pages)` have no value before the cut, so a span frozen from either says 0 on every page: a running footer "Pagina 2 di 3" printed "Pagina 0 di 0" (the tester's administrative documents, 2026-11-03). Such a pseudo is known by its `content` alone, which `getComputedStyle` answers in specified form. After the run, the walk follows the light tree, and Cicero resets the two on the page host in the root's shadow while a running element's copy and a fragment stand in the light DOM, slotted into the page; so a `page` or `pages` counter the walk has no scope for is looked for up the flat tree, on the first element that resets it ({@link flatTreeReset}).
+ * The page's own two counters wait as well. `counter(page)` and `counter(pages)` have no value before the cut, so a span frozen from either says 0 on every page: a running footer "Pagina 2 di 3" printed "Pagina 0 di 0" (the tester's administrative documents, 2026-11-03). Such a pseudo is known by its `content` alone, which `getComputedStyle` answers in specified form. After the run, the walk follows the flat tree, as the browser counts: Cicero resets the two on the page host in the root's shadow, and a running element's copy and a fragment are slotted into the page.
  *
- * 4. **Idempotent.** An element already carrying a reified span (a `.marker` or `.caster-generated` child) or the suppress class reifies nothing twice, and a reified list item is `display: block` and so no longer a list item; a second call over a prepared document answers with empty `markers` and `generated`. This is what a second moment costs: nothing. The second moment makes nothing real in an element the pages show nowhere, so a page kept between prints, prepared and cut again, copies no number frozen by the cut before (2026-11-08).
+ * 4. **Idempotent.** An element already carrying a reified span (a `.marker` or `.caster-generated` child) or the suppress class reifies nothing twice, and a reified list item is `display: block` (by the class {@link BLOCK_CLASS}) and so no longer a list item; a second call over a prepared document answers with empty `markers` and `generated`. This is what a second moment costs: nothing. The second moment makes nothing real in an element the pages show nowhere, so a page kept between prints, prepared and cut again, copies no number frozen by the cut before (2026-11-08).
  *
  * @packageDocumentation
  */
@@ -51,6 +51,14 @@ export const FIRST_LETTER_CLASS = { block: 'caster-no-first-letter', letter: 'ca
 const FIRST_LETTER_SIGNS = ['font-size', 'font-family', 'font-weight', 'font-style', 'color', 'text-transform', 'letter-spacing', 'font-variant-caps'];
 const FIRST_LETTER_INITIALS: [string, string][] = [['float', 'none'], ['vertical-align', 'baseline'], ['background-color', 'rgba(0, 0, 0, 0)'], ['text-decoration-line', 'none']];
 const letterStyled = (letter: CSSStyleDeclaration, block: CSSStyleDeclaration) => FIRST_LETTER_SIGNS.some((property) => letter.getPropertyValue(property) !== block.getPropertyValue(property)) || FIRST_LETTER_INITIALS.some(([property, initial]) => letter.getPropertyValue(property) !== initial);
+
+/**
+ * The class that takes the browser's own marker off a list item, `display: block`.
+ *
+ * @remarks
+ * A class and not an inline style: Cicero hides the items of other pages that it keeps in a fragment by a rule with `!important` in a layer, and nothing in a sheet outranks an inline `!important`. The rule here stands in no layer, so Cicero's outranks it.
+ */
+const BLOCK_CLASS = 'caster-block';
 
 /** The id of the one `<style>` that holds the suppress rules. */
 const SUPPRESS_ID = 'caster-generated-style';
@@ -132,7 +140,7 @@ export function reify(doc: Document, { defer = false }: { defer?: boolean; } = {
   if (!doc.getElementById(SUPPRESS_ID)) {
     const style = doc.createElement('style');
     style.id = SUPPRESS_ID;
-    style.textContent = `.${SUPPRESS_CLASS.before}::before { content: none !important; }\n.${SUPPRESS_CLASS.after}::after { content: none !important; }\n.${FIRST_LETTER_CLASS.block}::first-letter { all: unset !important; }`;
+    style.textContent = `.${SUPPRESS_CLASS.before}::before { content: none !important; }\n.${SUPPRESS_CLASS.after}::after { content: none !important; }\n.${FIRST_LETTER_CLASS.block}::first-letter { all: unset !important; }\n.${BLOCK_CLASS} { display: block !important; }`;
     doc.head.append(style);
   }
 
@@ -199,18 +207,20 @@ export function reify(doc: Document, { defer = false }: { defer?: boolean; } = {
     const after = mayHold(pseudos, element) ? pseudoSpan(view, element, '::after', scopes, apply, depth + 1, out, reads, writes, quotes, declared) : null;
     if (after) writes.push(() => element.append(after));
   };
-  /** One element: its counters, its marker and `::before`, its children, its `::after`, then the scopes it closes. */
+  /** One element: its counters, its marker and `::before`, its children, its `::after`, then the scopes it closes. The tree is the flat tree, which is the one the browser counts over. */
   const walk = (element: Element, depth: number) => {
     const style = view.getComputedStyle(element);
     // `display: none` generates no box, so it generates no pseudo-element and its counter operations do not happen (CSS Lists 3 §4.4) — and an element a paginator has emptied and hidden is one whose words the engine has already taken back, so a span written into it would be a word the block never held (*a pseudo that reads a value the engine delivers is made real after the run*, DESIGN.md S79).
     if (style.display === 'none') return;
     apply(style, depth, element);
-    open(element, style, depth);
-    for (const child of [...element.children]) {
+    // No span is made inside a shadow tree, because the suppressing sheet does not reach it; its counters move all the same.
+    const lit = element.getRootNode() === doc;
+    if (lit) open(element, style, depth);
+    for (const child of flatChildren(element)) {
       if (child.classList.contains(GENERATED_CLASS) || child.classList.contains(MARKER_CLASS)) continue;
       walk(child, depth + 1);
     }
-    close(element, depth);
+    if (lit) close(element, depth);
     // A counter created below this element stays in scope for this element's following siblings, and dies with this element's parent — which is where the walk is now.
     while (scopes.length && scopes[scopes.length - 1].ownerDepth > depth) scopes.pop();
   };
@@ -330,7 +340,7 @@ function markerSpan(view: Window, item: HTMLElement, style: CSSStyleDeclaration,
   let source;
   // `content: none` generates no marker box at all (css-lists-3), so Blink paints nothing and there is nothing to make: the item is reified like one whose text is empty (the sixth review of the Press round: a disc list with `::marker { content: none }` printed three bullets).
   if (content === 'none') {
-    item.style.setProperty('display', 'block', 'important');
+    item.classList.add(BLOCK_CLASS);
     return null;
   }
   if (!content || content === 'normal') {
@@ -351,7 +361,7 @@ function markerSpan(view: Window, item: HTMLElement, style: CSSStyleDeclaration,
     text = resolveGenerated(content, item, scopes, domPathish(item), '::marker', quotes, declared);
   }
   // The native marker goes, and `list-style-type` stays: `/ListNumbering` is read from it.
-  writes.push(() => item.style.setProperty('display', 'block', 'important'));
+  writes.push(() => item.classList.add(BLOCK_CLASS));
   // `list-style-type: none` paints no marker, so there is nothing to materialise and a `<span class="marker">` with no text would become a `Lbl` owning nothing — which is what the walk's `/ListNumbering /None` rule forbids beside it.
   if (text === '') return null;
   const span = item.ownerDocument.createElement('span');
@@ -381,7 +391,7 @@ function markerSpan(view: Window, item: HTMLElement, style: CSSStyleDeclaration,
 function shapeMarkerSpan(view: Window, item: HTMLElement, style: CSSStyleDeclaration, listStyle: string, hangs: boolean, out: Reification): HTMLElement|null {
   const doc = item.ownerDocument;
   const markerStyle = view.getComputedStyle(item, '::marker');
-  item.style.setProperty('display', 'block', 'important');
+  item.classList.add(BLOCK_CLASS);
   const host = doc.createElement('span');
   copyMarkerPaint(host, markerStyle);
   const probe = doc.createElement('span');
@@ -688,23 +698,11 @@ export function pairsOf( value: string,  fallback: number = 0) {
 /** A `content` that reads the page's own counters, which no element has before the cut. */
 const READS_PAGE = /\bcounter\(\s*pages?\s*[,)]/;
 
-/**
- * The value of `name` reset on the nearest element up the flat tree, through each slot and shadow host, or null.
- *
- * @remarks For `page` and `pages` alone, which an engine may reset on a page host the light-tree walk never enters (Cicero's `setCounters`). It is asked before the walk's scopes, which answer only where no element up the flat tree resets the counter. An author counter keeps the walk's own answer.
- */
-function flatTreeReset(element: Element, name: string): Scope|null {
-  const view = element.ownerDocument.defaultView as Window;
-  // A shadow root is the one fragment a node's parent can be, and its host is the next box up.
-  for (let node: Node|null = element; node;) {
-    if (node.nodeType === Node.ELEMENT_NODE) {
-      const pair = pairsOf(view.getComputedStyle(node as Element).counterReset).find(([n]) => n === name);
-      if (pair) return { name, value: pair[1], ownerDepth: 0 };
-    }
-    const parent: Node|null = node.parentNode;
-    node = (node as Element).assignedSlot ?? (parent?.nodeType === Node.DOCUMENT_FRAGMENT_NODE ? (parent as ShadowRoot).host : parent);
-  }
-  return null;
+/** An element's children in the flat tree: a shadow root's, a slot's assigned ones (its own where nothing is assigned), or its own. */
+function flatChildren(element: Element): Element[] {
+  if (element.shadowRoot) return [...element.shadowRoot.children];
+  if (element.localName === 'slot' && (element as HTMLSlotElement).assignedNodes().length) return (element as HTMLSlotElement).assignedElements();
+  return [...element.children];
 }
 
 /** The innermost counter of that name in scope, or undefined. */
@@ -716,7 +714,7 @@ function innermost(scopes: Scope[], name: string) {
 /** A short, human name for an element in a refusal. The walk's own `domPathOf` needs a container this module does not have. */
 function domPathish( element: Element) {
   const id = element.id ? `#${element.id}` : '';
-  const cls = element.classList.length ? `.${[...element.classList].filter((c) => c !== SUPPRESS_CLASS.before && c !== SUPPRESS_CLASS.after).join('.')}` : '';
+  const cls = element.classList.length ? `.${[...element.classList].filter((c) => c !== SUPPRESS_CLASS.before && c !== SUPPRESS_CLASS.after && c !== BLOCK_CLASS).join('.')}` : '';
   return `${element.tagName.toLowerCase()}${id}${cls}`;
 }
 
@@ -740,9 +738,7 @@ export function resolveGenerated(content: string, element: Element, scopes: Scop
       const fn = match[2].toLowerCase();
       const args = (match[3].match(/"(?:[^"\\]|\\.)*"|[^,\s]+/g) ?? []) as string[];
       if (fn === 'counter') {
-        // The page's own two ask the flat tree first: an engine resets them on the page host, and a reset the light-tree walk left in scope (a merged letter's `counter-reset: page 1` before a running clone that stands on another page) is not the one Chromium reads (Codeberg Caster issue 22).
-        const page = args[0] === 'page' || args[0] === 'pages';
-        const hit = (page ? flatTreeReset(element, args[0]) : null) ?? innermost(scopes, args[0]);
+        const hit = innermost(scopes, args[0]!);
         out += spell(hit ? hit.value : 0, args[1] ?? 'decimal', declared, `${domPath}${which}`, domPath);
         continue;
       }

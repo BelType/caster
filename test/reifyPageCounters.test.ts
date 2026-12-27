@@ -10,7 +10,9 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as mupdf from 'mupdf';
 import { launchBrowser } from './launch.ts';
+import { cutAndPrint, SMALL_PAGE } from './cut.ts';
 import { contentType } from '@beltype/common/mime';
 
 const PACKAGE = path.dirname(fileURLToPath(new URL('../package.json', import.meta.url)));
@@ -127,4 +129,42 @@ test('a generated span the page delivered, in a clone whose original reads nothi
     await browser.close();
     server.close();
   }
+});
+
+/** Each page's lines, as a reader extracts them. */
+async function pageLines(body: string, css: string): Promise<string[][]> {
+  const printed = await cutAndPrint(body, SMALL_PAGE + css);
+  if (!printed.bytes) throw new Error(`refused: ${printed.refused}`);
+  const doc = mupdf.Document.openDocument(printed.bytes, 'application/pdf');
+  return Array.from({ length: doc.countPages() }, (_, i) => doc.loadPage(i).toStructuredText('preserve-whitespace').asText().split('\n').map((line) => line.trim()).filter(Boolean));
+}
+
+const lines = (n: number, word: string) => Array.from({ length: n }, (_, i) => `<li>${word}${i + 1}</li>`).join('');
+
+test('a running footer reads the counter its own page starts with', async () => {
+  const pages = await pageLines('<div class="f"></div><h2>one</h2><h2>two</h2><h2>three</h2>', `
+    body { counter-reset: al; } h2 { font: inherit; counter-increment: al; break-after: page; }
+    h2:last-of-type { break-after: auto; }
+    .f { position: running(f); } .f::after { content: "Annex " counter(al) ", page " counter(page); }
+    @page { @bottom-center { content: element(f); font: 12px F; } }`);
+  assert.deepEqual(pages.map((page) => page.at(-1)), ['Annex 0, page 1', 'Annex 1, page 2', 'Annex 2, page 3']);
+});
+
+const NUMBERED = 'ol { list-style: none; padding: 0; margin: 0; counter-reset: i; } li { counter-increment: i; } li::before { content: counters(i, ".") " p" counter(page) " "; }';
+
+test('a nested list cut by the page goes on with the right numbers', async () => {
+  const pages = await pageLines(`${'<p>x</p>'.repeat(5)}<ol><li>a</li><li>b<ol>${lines(5, 'b')}</ol></li><li>c</li></ol>`, NUMBERED);
+  assert.deepEqual(pages[0]!.slice(5), ['1 p1 a', '2 p1 b', '2.1 p1 b1', '2.2 p1 b2', '2.3 p1 b3']);
+  assert.deepEqual(pages[1]!.slice(0, 2), ['2.4 p2 b4', '2.5 p2 b5']);
+});
+
+test('the outer item after a cut nested list keeps its number', { todo: 'next Cicero' }, async () => {
+  const pages = await pageLines(`${'<p>x</p>'.repeat(5)}<ol><li>a</li><li>b<ol>${lines(5, 'b')}</ol></li><li>c</li></ol>`, NUMBERED);
+  assert.deepEqual(pages[1], ['2.4 p2 b4', '2.5 p2 b5', '3 p2 c']);
+});
+
+test('the items a page keeps without showing them count nothing and print nothing', async () => {
+  const pages = await pageLines(`<ol>${lines(14, 'w')}</ol>`, NUMBERED);
+  const items = (from: number, to: number, page: number) => Array.from({ length: to - from + 1 }, (_, i) => `${from + i} p${page} w${from + i}`);
+  assert.deepEqual(pages, [items(1, 10, 1), items(11, 14, 2)]);
 });
