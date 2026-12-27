@@ -17,8 +17,8 @@ Some cases need Cicero 0.1.18, and Caster is pinned to 0.1.17 until it is out. T
 
 ## A. The ground
 
-- [ ] A1. `test/cut.ts`: a helper, `cutAndPrint(body, css, flags)`, that serves a page with Cicero's client and Caster, calls `rewriteDocumentSheets`, awaits the fonts, then `prepare`, `run`, `settled` and `print`. It answers the bytes and the report, or the refusal. Copy the server from `test/printedAgain.test.ts`. It also exports `printStrip(body, pages)` for a hand-made strip, from `test/blockLink.test.ts`. *Proof: a two-page document prints two pages.*
-- [ ] A2. Record the bytes of the corpus before any change: `npm run identity -- check` is green.
+- [x] A1. `test/cut.ts`: a helper, `cutAndPrint(body, css, flags)`, that serves a page with Cicero's client and Caster, calls `rewriteDocumentSheets`, awaits the fonts, then `prepare`, `run`, `settled` and `print`. It answers the bytes and the report, or the refusal. Copy the server from `test/printedAgain.test.ts`. It also exports `printStrip(body, pages)` for a hand-made strip, from `test/blockLink.test.ts`. *Proof: a two-page document prints two pages.*
+- [x] A2. Record the bytes of the corpus before any change: `npm run identity -- check` is green.
 
 All page tests below use a page of 300 by 260 px with margins of 30 px and lines of 20 px, so ten lines fit.
 
