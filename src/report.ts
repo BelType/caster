@@ -844,7 +844,10 @@ export function confessionsOf(runs: readonly ConfessedRun[], images: readonly Re
       for (const child of node.children) visit(child, page, under);
     }
   };
-  for (const request of vectors) visit(request.node, request.page, undefined);
+  for (const request of vectors) {
+    if (request.fade) push(request.page, 'opacity', boundsUnder(request.node.cm, bboxOf([request.node])), request.node.domPath, `opacity ${request.fade.opacity} is a transparency group the reader composites`);
+    visit(request.node, request.page, undefined);
+  }
   return out;
 }
 

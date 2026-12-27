@@ -151,7 +151,8 @@ export function parseUnicodeRange(descriptor: string): UnicodeRange[] {
     }
     return ranges;
 }
-function inRange(ranges: UnicodeRange[]|undefined, codePoint: number): boolean {
+/** Whether a face's `unicode-range` holds a code point; a face with none holds all. */
+export function inRange(ranges: UnicodeRange[]|undefined, codePoint: number): boolean {
     if (!ranges)
         return true;
     return ranges.some((r) => codePoint >= r.from && codePoint <= r.to);

@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launchBrowser } from './launch.ts';
 import { contentType } from '@beltype/common/mime';
+import { cutAndPrint, SMALL_PAGE, wordsOf } from './cut.ts';
 
 const PACKAGE = path.dirname(fileURLToPath(new URL('../package.json', import.meta.url)));
 const DIST = path.join(PACKAGE, 'dist');
@@ -155,4 +156,10 @@ test('a word asked again keeps what its features, its instance and its size make
     await browser.close();
     server.close();
   }
+});
+
+test('case follows the nearest lang: Turkish keeps the dot, Greek drops the accent, and a tag that is none prints as before', async () => {
+  const css = `@font-face { font-family: M; src: url(/fixtures/specimen/fonts/JetBrainsMono-Regular.ttf); } ${SMALL_PAGE} p { font-family: M; text-transform: uppercase; }`;
+  const printed = await cutAndPrint('<p lang="tr">istanbul</p><p lang="el">άνθρωπος</p><div lang="tr-TR"><p>izmir</p></div><p lang="en_US">istanbul</p>', css);
+  assert.equal(wordsOf(printed).join(' '), 'İSTANBUL ΑΝΘΡΩΠΟΣ İZMİR ISTANBUL');
 });

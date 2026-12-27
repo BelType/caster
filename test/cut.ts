@@ -19,13 +19,13 @@ const COMMON = path.dirname(fileURLToPath(import.meta.resolve('@beltype/common/e
 export const SMALL_PAGE = '@font-face { font-family: F; src: url("/fixtures/specimen/fonts/CrimsonText-Regular.ttf"); } @page { size: 300px 260px; margin: 30px; } html { font: 16px/20px F; } body, p, h1, h2, ul, ol, dl, dd { margin: 0; }';
 
 /** What a print answered: the file and its report, or the sentence it was refused with. */
-export interface Printed { bytes?: Buffer; report?: any; refused?: string }
+export interface Printed { bytes?: Buffer; report?: any; refused?: string; /** What `beforePrint` answered. */ seen?: any }
 
 /** One browser for the prints of a test file, each in a context of its own: closing one is the slow part. */
 let shared: Promise<Browser>|undefined;
 after(async () => (await shared)?.close());
 
-async function inTab(head: string, body: string, print: (tab: Page) => Promise<{ base64?: string; report?: any; refused?: string }>): Promise<Printed> {
+export async function inTab(head: string, body: string, print: (tab: Page) => Promise<{ base64?: string; report?: any; refused?: string; seen?: any }>): Promise<Printed> {
   const engine = ciceroEngine.vendorAssets();
   const dirs: Record<string, string> = { ...engine.dirs, caster: path.join(PACKAGE, 'dist'), common: COMMON };
   const imports = Object.fromEntries(['errors', 'data-beltype', 'flags', 'mime'].map((m) => [`@beltype/common/${m}`, `/_beltype/common/${m}.js`]));
@@ -61,10 +61,12 @@ async function inTab(head: string, body: string, print: (tab: Page) => Promise<{
  *
  * @param css - The author's sheet; {@link SMALL_PAGE} is not added.
  * @param flags - `print()`'s flags; the writer is this run's unless one is named.
- * @param beforePrint - JavaScript run in the page after the cut and before Caster measures, to spoil what the engine presented.
+ * @param beforePrint - JavaScript run in the page after the cut and before Caster measures, to spoil what the engine presented or to read it: its value is `seen`.
+ * @param onCut - Run with the tab once the pages are cut and before Caster measures them, to ask Chromium for its own print of them.
  */
-export const cutAndPrint = (body: string, css: string, flags: Record<string, unknown> = {}, beforePrint = ''): Promise<Printed> =>
-  inTab(`${ciceroEngine.headHtml('/')}<style>${css}</style>`, body, (tab) => tab.evaluate(async ({ flags, beforePrint }) => {
+export const cutAndPrint = (body: string, css: string, flags: Record<string, unknown> = {}, beforePrint = '', onCut?: (tab: Page) => Promise<void>): Promise<Printed> =>
+  inTab(`${ciceroEngine.headHtml('/')}<style>${css}</style>`, body, async (tab) => {
+  const refused = await tab.evaluate(async () => {
     const caster = await import('/_beltype/caster/src/index.js' as string);
     const { rewriteDocumentSheets } = await import('/_beltype/cicero/seam/rewrite-document.js' as string);
     try {
@@ -75,13 +77,26 @@ export const cutAndPrint = (body: string, css: string, flags: Record<string, unk
       await cicero.run({});
       await cicero.settled?.();
       await document.fonts.ready;
-      if (beforePrint) (0, eval)(beforePrint);
-      const { bytes, report } = await caster.print({ document, created: '2026-12-27T00:00:00.000Z' }, flags);
-      return { base64: (bytes as Uint8Array & { toBase64(): string }).toBase64(), report: JSON.parse(JSON.stringify(report)) };
+      return undefined;
+    } catch (error) {
+      return String((error as Error).message);
+    }
+  });
+  if (refused !== undefined) return { refused };
+  await onCut?.(tab);
+  return tab.evaluate(async ({ flags, beforePrint }) => {
+    const caster = await import('/_beltype/caster/src/index.js' as string);
+    try {
+      const seen = beforePrint ? (0, eval)(beforePrint) : undefined;
+      // A profile crosses into the page as base64 text.
+      const profile = typeof flags.profile === 'string' ? { profile: Uint8Array.from(atob(flags.profile), (c) => c.charCodeAt(0)) } : {};
+      const { bytes, report } = await caster.print({ document, created: '2026-12-27T00:00:00.000Z' }, { ...flags, ...profile });
+      return { base64: (bytes as Uint8Array & { toBase64(): string }).toBase64(), report: JSON.parse(JSON.stringify(report)), seen };
     } catch (error) {
       return { refused: String((error as Error).message) };
     }
-  }, { flags: { writer: WRITER, ...flags }, beforePrint }));
+  }, { flags: { writer: WRITER, ...flags } as Record<string, unknown>, beforePrint });
+  });
 
 /**
  * Print a strip made by hand: each entry of `pages` is one page's HTML, and `rest` stands in the body beside the strip.
@@ -115,4 +130,14 @@ export function wordsOf(printed: Printed): string[] {
   if (!printed.bytes) throw new Error(`refused: ${printed.refused}`);
   const doc = mupdf.Document.openDocument(printed.bytes, 'application/pdf');
   return Array.from({ length: doc.countPages() }, (_, i) => doc.loadPage(i).toStructuredText('preserve-whitespace').asText().replace(/\s+/g, ' ').trim());
+}
+
+/** Page 1's characters as a reader extracts them, each with where it starts and ends in points from the top left, and its font's name. */
+export function charsOf(printed: Printed): { char: string; x: number; right: number; baseline: number; font: string }[] {
+  if (!printed.bytes) throw new Error(`refused: ${printed.refused}`);
+  const chars: ReturnType<typeof charsOf> = [];
+  mupdf.Document.openDocument(printed.bytes, 'application/pdf').loadPage(0).toStructuredText('preserve-whitespace').walk({
+    onChar: (char, origin, font, _size, quad) => { chars.push({ char, x: origin[0], right: quad[2], baseline: origin[1], font: font.getName() }); },
+  });
+  return chars;
 }

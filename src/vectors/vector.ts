@@ -15,6 +15,7 @@
  *
  * @packageDocumentation
  */
+import type { Fade } from '../walk/fade.ts';
 import { COLUMN_WIDTH_PX, PX_TO_PT } from '../coordinates/units.ts';
 import { activeFrame, quantisePx, toLocal, toLocalOn } from '../coordinates/frame.ts';
 import { IDENTITY, mul } from '../coordinates/matrix.ts';
@@ -137,6 +138,10 @@ export type VectorRequest = {
   /** The column the item landed in, which is the PDF page. */
   page: number;
   node: VectorNode;
+  /** The faded elements around it (`walk/fade.ts`); absent where there is none. */
+  fade?: Fade;
+  /** Set where the page's edge or a slice wrapper cuts it: what of the page it shows in, for its `Figure`'s box. */
+  cutPt?: [bottom: number, top: number];
 };
 
 /** A vector request with the DOM index the emitter interleaves it on. */

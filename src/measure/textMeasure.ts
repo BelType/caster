@@ -18,14 +18,16 @@
 import { shapeWord, upemOf } from '../fonts/hbShaper.ts';
 import { instanceKeyOf, shaperVariations } from '../fonts/axisMap.ts';
 import { COLUMN_WIDTH_PX } from '../coordinates/units.ts';
-import { matchFace, requestFor, resolveWord } from '../fonts/fontResolve.ts';
+import { inRange, matchFace, matchFaces, requestFor, resolveWord } from '../fonts/fontResolve.ts';
 import { apply, mul } from '../coordinates/matrix.ts';
 import { placeImage } from '../images/imagePlace.ts';
 import { activeFrame, toLocal, toLocalOn, toLocalY } from '../coordinates/frame.ts';
+import { pageGeometryFor, yToPt } from '../coordinates/pageGeometry.ts';
 import { beginChains, invert, inverseRectOf, isIdentityMatrix } from '../coordinates/ctm.ts';
 import { colorKey } from '../colour/colorHints.ts';
+import { isCssColor, parseCssColor } from '../vectors/vector.ts';
 import { clusterMetrics, splitForRaster } from './emoji.ts';
-import { hiddenLine, lineTop, lineWindows } from './conservation.ts';
+import { above, hiddenLine, lineTop, lineWindows } from './conservation.ts';
 import { presentedChildren } from '../walk/paintOrder.ts';
 import { CasterError } from '../errors.ts';
 import { fontVariantTags } from './fontVariant.ts';
@@ -33,11 +35,12 @@ import { fontVariantTags } from './fontVariant.ts';
 import type { CasterErrorContext } from '../errors.ts';
 import type { Coords } from '../fonts/axisMap.ts';
 import type { FaceDescriptor, FaceMatch, FaceRequest } from '../fonts/fontResolve.ts';
-import type { Matrix, PlacedImage } from '../images/imagePlace.ts';
+import type { Matrix, PathSegment, PlacedImage } from '../images/imagePlace.ts';
 import type { PagedRect } from '../coordinates/frame.ts';
 import type { ChainContext } from '../coordinates/ctm.ts';
+import type { Fade } from '../walk/fade.ts';
 import type { ElementColor, OverprintMode, ResolvedColor } from '../colour/colorHints.ts';
-import type { TextDecoration } from '../vectors/cssBoxes.ts';
+import type { DeferredRecord, TextDecoration } from '../vectors/cssBoxes.ts';
 import type { SvgTextRequest } from '../vectors/svgGeometry.ts';
 import type { ClipSpec, MeasuredVector, VectorRequest } from '../vectors/vector.ts';
 
@@ -88,6 +91,8 @@ export type MeasuredEmoji = {
   descentPx: number;
   /** What the canvas's own advance said, beside the Range rect's width. */
   advancePx: number;
+  /** The faded elements around it (`walk/fade.ts`); absent where there is none. */
+  fade?: Fade;
   /** The `font` the canvas ended up with; a refused family list shows up here. */
   usedFont: string;
   /** Index into `MeasureResult.lines` of the line the cluster sits on. */
@@ -173,6 +178,8 @@ export type MeasuredPaint = {
   colorHint?: ResolvedColor;
   /** E8 (`colour.md`): the overprint mode the element declared. */
   overprint?: OverprintMode;
+  /** The faded elements around it (`walk/fade.ts`); absent where there is none. */
+  fade?: Fade;
 };
 /** An {@link ImageRequest}, placed. */
 export type MeasuredImage = {
@@ -184,6 +191,12 @@ export type MeasuredImage = {
   paintIndex?: number;
   page: number;
   placement: PlacedImage;
+  /** The faded elements around it (`walk/fade.ts`); absent where there is none. */
+  fade?: Fade;
+  /** The boxes around the picture and the edge of the page, in page points, applied before the placement's own clip. */
+  clips?: ClipSpec[];
+  /** Set where the page's edge or a slice wrapper cuts it: what of the page it shows in, for its `Figure`'s box. */
+  cutPt?: PictureCut['yPt'];
 };
 
 /**
@@ -197,6 +210,51 @@ export type PageClip = { topPx: number; bottomPx: number; sliceTopPx?: number };
 export function aboveClip(area: PageClip, yPx: number, hPx: number): boolean {
   if (area.sliceTopPx !== undefined && yPx < area.sliceTopPx - 0.01) return true;
   return yPx + hPx <= area.topPx + 0.01;
+}
+
+/** What the page and a slice wrapper cut off a picture: the clip in page points, and the same top and foot for the `Figure`'s box. */
+export type PictureCut = { clip: PathSegment[]; yPt: [bottom: number, top: number] };
+
+/**
+ * A picture's part of a page (spec 003, requirement 15): a picture, unlike a line of text, belongs to every page it overlaps, and is cut where it crosses the head (a slice's top, or the page box's) or the foot.
+ *
+ * @param wrapper - The slice wrapper the picture stands in, which clips it on the block axis.
+ * @returns `'out'` where no part of it shows, `null` where all of it does, and otherwise the top and the foot it is cut at. The tolerance is the line rule's, so a picture a hair past the edge gains no clip.
+ */
+export function windowOf(area: PageClip|null, wrapper: { topPx: number; bottomPx: number }|null, yPx: number, hPx: number): 'out'|null|{ topPx: number; bottomPx: number } {
+  const topPx = Math.max(area ? area.sliceTopPx ?? area.topPx : -Infinity, wrapper?.topPx ?? -Infinity);
+  const bottomPx = Math.min(area?.bottomPx ?? Infinity, wrapper?.bottomPx ?? Infinity);
+  if (yPx >= bottomPx - 0.01 || yPx + hPx <= topPx + 0.01) return 'out';
+  return yPx >= topPx - 0.01 && yPx + hPx <= bottomPx + 0.01 ? null : { topPx, bottomPx };
+}
+
+/** {@link windowOf} for one element on one page, with the clip that cuts it: as wide as anything a page holds, since the edges at the sides are not this cut's. */
+export function cutOf(element: Element, containerRect: DOMRect, page: number, area: PageClip|null, yPx: number, hPx: number): 'out'|null|PictureCut {
+  const shell = element.closest('[data-beltype~="shell"]');
+  const wrapper = shell ? pageRectOf(shell.getBoundingClientRect(), containerRect, page) : null;
+  const cut = windowOf(area, wrapper && { topPx: wrapper.yPx, bottomPx: wrapper.yPx + wrapper.hPx }, yPx, hPx);
+  if (cut === 'out' || cut === null) return cut;
+  const { widthPt, heightPt } = pageGeometryFor(page);
+  const top = Math.min(yToPt(cut.topPx, page), 2 * heightPt);
+  const bottom = Math.max(yToPt(cut.bottomPx, page), -heightPt);
+  return { clip: [{ op: 'm', to: [-widthPt, bottom] }, { op: 'l', to: [2 * widthPt, bottom] }, { op: 'l', to: [2 * widthPt, top] }, { op: 'l', to: [-widthPt, top] }, { op: 'h' }], yPt: [bottom, top] };
+}
+
+/**
+ * What the boxes around a picture and then the page leave of it (spec 003, requirements 15 and 16): `'out'` where a box's `overflow` or the page hides it whole, and otherwise the page's cut and, where either cuts it, what of the page it shows in.
+ *
+ * @param windowOf - {@link lineWindows}' answer for the strip: which boxes hide, and whom, is the lines' rule. A picture has no line, so its own rectangle is asked.
+ */
+export function shownOf(element: Element, windowOf: ReturnType<typeof lineWindows>, containerRect: DOMRect, page: number, area: PageClip|null, yPx: number, hPx: number): 'out'|Partial<PictureCut> {
+  const window = windowOf(above(element));
+  const rect = element.getBoundingClientRect();
+  if (rect.top >= window.bottom - 0.01 || rect.bottom <= window.top + 0.01) return 'out';
+  const cut = cutOf(element, containerRect, page, area, yPx, hPx);
+  if (cut === 'out') return 'out';
+  if (rect.top >= window.top - 0.01 && rect.bottom <= window.bottom + 0.01) return cut ?? {};
+  const ptOf = (viewportPx: number, otherwise: number) => Number.isFinite(viewportPx) ? yToPt(pageRectOf(new DOMRect(0, viewportPx, 0, 0), containerRect, page).yPx, page) : otherwise;
+  const [bottom, top] = cut?.yPt ?? [-Infinity, Infinity];
+  return { ...cut, yPt: [Math.max(bottom, ptOf(window.bottom, bottom)), Math.min(top, ptOf(window.top, top))] };
 }
 
 /**
@@ -261,10 +319,14 @@ export type MeasureOptions = {
   clipToPage?: (page: number, element: Element) => PageClip|null;
   /** An already-open chain builder, when the caller opened one itself. From the integration of E9 (`vector-painting.md`) and E10 (`coordinates-and-pages.md`) a vector pass runs *before* the text pass and has to read its rectangles in the same neutralised window: one `beginChains` for the whole export rather than one per module, because a second `beginChains` would capture the transforms the first one had already set to `none` and find no chain at all. The caller owns it; `end()` here is idempotent and restoring it twice is harmless. */
   chains?: ChainContext;
+  /** The faded elements an element stands under (`walk/fade.ts`), kept with everything measured. Absent, nothing is faded. */
+  fadeOf?: (element: Element) => Fade|null;
   /** Every page's flow in page order, which ranks the top-level boxes for the reading order. Absent, the light DOM's order. */
   presented?: Element[];
   /** The clips an element's overflow imposes on the text it holds, page-local and inside the element's chain (`textClips`, `vectors/cssBoxes.ts`). Absent, no text is clipped. Answers are kept per element and page, so a paragraph of many segments asks once. */
   clipsOf?: (parent: Element, page: number, chain: Matrix|null) => ClipSpec[];
+  /** The clips the boxes around a picture or a drawing impose on it (`pictureClips`, `vectors/cssBoxes.ts`), leaving out those it stands whole inside. A drawing's words take the drawing's. */
+  pictureClipsOf?: (picture: Element, page: number, chain: Matrix|null) => ClipSpec[];
 };
 /** One segment — a maximal run of non-whitespace in one text node — with the engine's rectangle and the shaper's glyphs. */
 export type MeasuredSegment = {
@@ -309,6 +371,10 @@ export type MeasuredSegment = {
   overprint?: OverprintMode;
   /** E9 (`vector-painting.md`): the element the text sits directly inside, for the decoration walker. */
   element?: Element;
+  /** The faded elements around it (`walk/fade.ts`); absent where there is none. */
+  fade?: Fade;
+  /** Where a faded element inside the block paints, which is where its words do. Absent, the block's. */
+  paintIndex?: number;
   /** E9 (`vector-painting.md`): the `text-decoration` in force, propagation resolved. */
   decoration?: TextDecoration;
   letterSpacingPx: number;
@@ -374,6 +440,10 @@ export type MeasuredRun = {
   overprint?: OverprintMode;
   /** E9 (`vector-painting.md`): the element the run's text sits inside. */
   element?: Element;
+  /** The faded elements around it (`walk/fade.ts`); absent where there is none. */
+  fade?: Fade;
+  /** As {@link MeasuredSegment.paintIndex}. */
+  paintIndex?: number;
   /** E9 (`vector-painting.md`): the `text-decoration` every segment of the run shares. */
   decoration?: TextDecoration;
   letterSpacingPx: number;
@@ -416,6 +486,8 @@ export type MeasureResult = {
   /** The embedded programs the document needs, in first-use order: one per `(face, coordinates)` pair. A document with no variable faces has exactly one entry per face and `instanceKey` equal to `faceId`. */
   usedInstances: { instanceKey: string; faceId: string; url: string; coords: Coords }[];
   pageCount: number;
+  /** What the text asks for and this printer does not paint, for the report's `deferred`. */
+  deferred: DeferredRecord[];
   /** *the conservation of words* (S61): every text node a block's own walk reached and cut into words — what the conservation check reads, so that "the measurement was handed this text" is the measurement's own word. A node reached and then lawfully dropped (R5's clipped tail) is claimed; a node no block ever reached is not. */
   claimed: Set<Text>;
   containerScrollWidthPx: number;
@@ -525,31 +597,41 @@ function refuseMissingSmallCaps(face: FaceDescriptor, features: readonly string[
  * The two are computed differently — the line's from the text face's canvas ascent, the cluster's from the colour face's — so they agree to within the rounding of two font metrics rather than exactly. A whole pixel is far more than that and far less than a line.
  */
 const BASELINE_TOLERANCE_PX = 1;
-/**
- * `rgb(204, 0, 0)` and friends, as PDF `rg` operands.
- *
- * @throws {CasterError} The string holds fewer than three numbers.
- */
-function parseRgb(color: string): [number,number,number] {
-    const numbers = color.match(/[\d.]+/g);
-    if (!numbers || numbers.length < 3)
-        throw new CasterError(`caster: cannot parse colour ${color}`);
-    return [Number(numbers[0]) / 255, Number(numbers[1]) / 255, Number(numbers[2]) / 255];
-}
-/**
- * A computed colour's alpha: the fourth number of `rgba(…)`, 1 for `rgb(…)`.
- *
- * @remarks
- * {@link parseRgb} keeps the first three numbers and drops this one, which is how `color: transparent`, computed `rgba(0, 0, 0, 0)`, printed black (*transparent text is invisible text*, S110).
- */
-export function alphaOf(color: string): number {
-    const numbers = color.startsWith('rgba(') ? color.match(/[\d.]+/g) : null;
-    return numbers && numbers.length >= 4 ? Number(numbers[3]) : 1;
-}
-/** `{ alpha }` where a computed colour is not opaque, nothing where it is. */
+/** `{ alpha }` where a computed colour is not opaque, nothing where it is (*transparent text is invisible text*, S110). */
 export function alphaField(color: string): { alpha?: number } {
-    const alpha = alphaOf(color);
+    const { alpha } = parseCssColor(color);
     return alpha < 1 ? { alpha } : {};
+}
+/** What a run's glyphs are filled with: the CSS colour, its sRGB value, and the alpha where it is not opaque. */
+function inkOf(color: string, opacity = 1): { color: string; rgb: [number, number, number]; alpha?: number } {
+    const { rgb, alpha } = parseCssColor(color);
+    return { color, rgb, ...(alpha * opacity < 1 ? { alpha: alpha * opacity } : {}) };
+}
+/** Tells the report about one thing an element asks for and this printer does not paint; said once per element and feature. */
+type Note = (path: string, feature: string, paintedAs: string) => void;
+/** The properties of a text's style that are read and not painted (spec 003, requirement 17). */
+function noteUnpainted(style: CSSStyleDeclaration, path: string, note: Note): void {
+    if (style.textShadow !== 'none') note(path, 'text-shadow', 'nothing: the text is painted without its shadow');
+    const adjust = style.getPropertyValue('font-size-adjust');
+    if (adjust !== '' && adjust !== 'none') note(path, 'font-size-adjust', 'nothing: the glyphs are set at the font-size as written');
+}
+/** A HTML run's ink: the fill, or the stroke's colour where the fill shows nothing, so an outlined word does not vanish. */
+function htmlInk(style: CSSStyleDeclaration, path: string, note: Note): { color: string; rgb: [number, number, number]; alpha?: number } {
+    // Chromium paints a run's glyphs in `-webkit-text-fill-color`, which computes to `color` where it is unset (S110).
+    const fill = inkOf(style.webkitTextFillColor || style.color);
+    if (!(parseFloat(style.webkitTextStrokeWidth) > 0) || parseCssColor(style.webkitTextStrokeColor).alpha === 0) return fill;
+    const outlineOnly = fill.alpha === 0;
+    note(path, '-webkit-text-stroke', outlineOnly ? "the glyphs filled in the stroke's colour" : 'nothing: the glyphs are filled and not stroked');
+    return outlineOnly ? inkOf(style.webkitTextStrokeColor) : fill;
+}
+/** An SVG word's ink, by the same rule over `fill`, `fill-opacity` and `stroke`. A `url()` paint is not followed: the text takes its `color`. */
+function svgInk(paint: CSSStyleDeclaration, path: string, note: Note): { color: string; rgb: [number, number, number]; alpha?: number } {
+    if (paint.fill.startsWith('url(')) note(path, 'fill: url() on SVG text', "the text's color");
+    const fill = inkOf(paint.fill === 'none' || isCssColor(paint.fill) ? paint.fill : paint.color, Number(paint.fillOpacity));
+    if (paint.stroke === 'none' || !(parseFloat(paint.strokeWidth) > 0)) return fill;
+    const outlineOnly = fill.alpha === 0 && isCssColor(paint.stroke);
+    note(path, 'stroke on SVG text', outlineOnly ? "the glyphs filled in the stroke's colour" : 'nothing: the glyphs are filled and not stroked');
+    return outlineOnly ? inkOf(paint.stroke, Number(paint.strokeOpacity)) : fill;
 }
 const ascentCache = new Map<any, any>();
 /**
@@ -632,14 +714,38 @@ function rawSegments(p: HTMLElement, blockSet?: Set<Element>): RawSegment[] {
  * @param wordStart - Whether this string begins a `\S+` run — what CSS means by a word for `capitalize`.
  * @throws {CasterError} A `text-transform` other than `none`, `uppercase`, `lowercase` or `capitalize`.
  */
-function transformCase(text: string, style: CSSStyleDeclaration, domPath: string, wordStart: boolean): string {
+function transformCase(text: string, style: CSSStyleDeclaration, domPath: string, wordStart: boolean, language: string | undefined): string {
     const transform = style.textTransform;
     if (transform === 'none' || !transform) return text;
-    if (transform === 'uppercase') return text.toUpperCase();
-    if (transform === 'lowercase') return text.toLowerCase();
+    // CSS Text 3 §2.1.1: the four languages with case rules of their own. Only their primary subtag reaches the locale calls, so an invalid tag cannot throw and every other document takes the plain call.
+    const locale = /^(?:az|el|lt|tr)(?=$|-)/i.exec(language ?? '')?.[0];
+    const upper = (s: string) => (locale ? s.toLocaleUpperCase(locale) : s.toUpperCase());
+    if (transform === 'uppercase') return upper(text);
+    if (transform === 'lowercase') return locale ? text.toLocaleLowerCase(locale) : text.toLowerCase();
     // The first letter, not the first character: CSS Text 3 §2.1.1 titlecases the first typographic letter unit of each word, and a word beginning with an apostrophe or an opening bracket still has one. Anchoring on `\p{Alphabetic}` alone left `'hello` and `(hello` untouched.
-    if (transform === 'capitalize') return wordStart ? text.replace(/^\P{Alphabetic}*\p{Alphabetic}/u, (c) => c.toUpperCase()) : text;
+    if (transform === 'capitalize') return wordStart ? text.replace(/^\P{Alphabetic}*\p{Alphabetic}/u, upper) : text;
     throw new CasterError(`caster: text-transform: ${transform} on ${domPath} is not one this printer can apply. It transforms at layout, so the shaped string would be the untransformed one and the page would show the wrong letters at the right widths.`, { element: domPath });
+}
+/** The letters of the scripts written from right to left, by `Script_Extensions`. */
+const RIGHT_TO_LEFT = /[\p{scx=Adlm}\p{scx=Arab}\p{scx=Armi}\p{scx=Avst}\p{scx=Chrs}\p{scx=Cprt}\p{scx=Elym}\p{scx=Hatr}\p{scx=Hebr}\p{scx=Hung}\p{scx=Khar}\p{scx=Lydi}\p{scx=Mand}\p{scx=Mani}\p{scx=Mend}\p{scx=Merc}\p{scx=Mero}\p{scx=Narb}\p{scx=Nbat}\p{scx=Nkoo}\p{scx=Orkh}\p{scx=Ougr}\p{scx=Palm}\p{scx=Phli}\p{scx=Phlp}\p{scx=Phnx}\p{scx=Prti}\p{scx=Rohg}\p{scx=Samr}\p{scx=Sarb}\p{scx=Sogd}\p{scx=Sogo}\p{scx=Syrc}\p{scx=Thaa}\p{scx=Yezi}]/u;
+/** A letter some one script owns: a shared one, as the Arabic tatweel is, counts for neither direction. */
+const OWNED_LETTER = /(?![\p{sc=Zyyy}\p{sc=Zinh}])\p{L}/gu;
+/** A decimal digit that runs from left to right, which is all of them but N'Ko's and Adlam's. */
+const LEFT_TO_RIGHT_DIGIT = /(?![\u07C0-\u07C9\u{1E950}-\u{1E959}])\p{Nd}/u;
+/**
+ * Refuses a string about to be shaped that holds letters of a right-to-left script together with digits or left-to-right letters (spec 003, requirement 8): the shaper gives a string one direction. It is asked of the string that is shaped, after the fallback has divided the word, because a word divided by face already prints right.
+ *
+ * @throws {CasterError} The string mixes directions.
+ */
+export function refuseMixedDirections(text: string, path: string): void {
+    if (!RIGHT_TO_LEFT.test(text)) return;
+    const letters = text.match(OWNED_LETTER) ?? [];
+    if (!letters.some((c) => RIGHT_TO_LEFT.test(c)) || !(LEFT_TO_RIGHT_DIGIT.test(text) || letters.some((c) => !RIGHT_TO_LEFT.test(c)))) return;
+    throw new CasterError(`caster: the word ${JSON.stringify(text)} at ${path} mixes right-to-left letters with digits or left-to-right letters, and this printer sets a word in one direction, so part of it would print backwards. Put the number or the Latin word in an element of its own.`, { element: path });
+}
+/** The language the nearest `lang` names, which the browser shapes and cases by (spec 003, requirement 9). */
+export function languageOf(element: Element): string | undefined {
+    return element.closest('[lang]')?.getAttribute('lang') || undefined;
 }
 /** Rects of [start, end) in one text node, with the empty ones dropped. */
 function rectsOf(node: Text, start: number, end: number): DOMRect[] {
@@ -896,9 +1002,13 @@ export function domOrderOf(container: HTMLElement, elements: Element[], presente
  *
  * E3 (`text-emission.md`) calls this with no options at all and gets E3's behaviour: every `p` inside a `[data-block]`, one nameless owner, no paints. E5 (`structure-tree.md`) hands it the structure walker's block list, the walker's owner function and the rectangles the walker wants filled, and nothing else about the measurement changes.
  *
- * @throws {CasterError} Whatever the measurement cannot place, by name: no face in a family matches a run, a cluster no face in the stack covers (D2), a face that would need synthesis, a word or colour cluster with no rectangle, a colour cluster on no line, letter-spaced segments that disagree on the trailing spacing, an image with no intrinsic size, an SVG `<text>` whose characters do not count out, an unsupported `text-transform`.
+ * @throws {CasterError} Whatever the measurement cannot place, by name: no face in a family matches a run, a cluster no face in the stack covers (D2), a face that would need synthesis, a word that mixes directions, a word or colour cluster with no rectangle, a colour cluster on no line, letter-spaced segments that disagree on the trailing spacing, an image with no intrinsic size, an SVG `<text>` whose characters do not count out, an unsupported `text-transform`.
  */
 export function measureText(container: HTMLElement, table: FaceDescriptor[], options: MeasureOptions = {}): MeasureResult {
+    // What a print remembers by family name or URL is that print's: a second one in the same page may find another file behind the same name (spec 003, requirement 18).
+    ascentCache.clear();
+    spaceCache.clear();
+    SMALL_CAPS_OF.clear();
     const containerRect = container.getBoundingClientRect();
     const blocks = options.blocks ?? defaultBlocks(container);
     const describe = options.describe ?? defaultDescribe;
@@ -926,6 +1036,17 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
     const svgTextRequests = options.svgTexts ?? [];
     const paintIndexOf = options.paintIndexOf ?? (() => undefined);
     const pageIndexOf = options.pageIndexOf ?? null;
+    /** The `fade` field of a thing that belongs to `element`. */
+    const faded = (element: Element): { fade?: Fade } => {
+        const fade = options.fadeOf?.(element);
+        return fade ? { fade } : {};
+    };
+    /** …and of a word of `block`: a faded element inside the block makes a stacking context of its own, so its words paint where it does and not with the block's. */
+    const fadedWord = (element: Element, block: Element): { fade?: Fade; paintIndex?: number } => {
+        const { fade } = faded(element);
+        const own = fade && fade.element !== block && block.contains(fade.element) ? paintIndexOf(fade.element, 'content') : undefined;
+        return { ...(fade ? { fade } : {}), ...(own !== undefined ? { paintIndex: own } : {}) };
+    };
     /** The whole block set, so a block's text walk can stop at a descendant block (*a block inside a block is measured once under its nearest owner*, S28). */
     const blockSet = new Set(blocks);
     /** `domPathOf` walks to the container and builds a string per call, and it was being called once per word and once per piece — for a message that is only ever read when something throws. One answer per element. */
@@ -935,23 +1056,41 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
         if (path === undefined) { path = domPathOf((element as HTMLElement), container); pathCache.set(element, path); }
         return path;
     };
+    /** Every face of an element's matched family, asked once per element. */
+    const facesMemo = new Map<Element, FaceMatch[]>();
+    /** Whether `primary` is the face of its composite family for every character of `text` (CSS Fonts 4, *composite faces*: the last declared that holds it). */
+    const holds = (primary: FaceMatch, parent: Element, request: FaceRequest, text: string): boolean => {
+        let faces = facesMemo.get(parent);
+        if (!faces) facesMemo.set(parent, faces = matchFaces(table, primary.face.family, request));
+        if (!primary.face.unicodeRange && faces[0]?.face === primary.face) return true;
+        for (const ch of text) if (faces.find((m) => inRange(m.face.unicodeRange, ch.codePointAt(0) as number))?.face !== primary.face) return false;
+        return true;
+    };
+    /** `resolveWord` shapes cluster by cluster, and a split family sends every mixed word through it: one answer per request and word. */
+    const resolvedMemo = new Map<string, ReturnType<typeof resolveWord>>();
+    const resolvedOf = (text: string, request: FaceRequest, sizePx: number) => {
+        const key = `${request.families.join()}\n${request.weight} ${request.style} ${request.stretch} ${request.synthesis.weight} ${request.synthesis.style}\n${text}`;
+        let resolved = resolvedMemo.get(key);
+        if (!resolved) resolvedMemo.set(key, resolved = resolveWord(text, request, table, sizePx));
+        return resolved;
+    };
     /**
      * CSS font fallback, per grapheme cluster, and only where it is needed (*BelType ships faces of its own, and WOFF2 is decoded*, S46).
      *
      * @remarks
-     * The gate is the shape itself, and that is what keeps this free. `resolveWord` asks the shaper about every cluster separately, which is the right question and the wrong cost to pay on every word of a 130-page document. So the primary face shapes the whole word once — the same call the segment below makes anyway, one font object already cached — and a word with no `.notdef` in it is one part, the primary's, which is byte-for-byte what this loop did before. Only a word that actually fell through goes down the walk. That is also exactly Blink's own rule: fallback happens on a missing glyph, never speculatively.
+     * Two gates, and they are what keeps this free. A family split by `unicode-range` is one composite face, so a word stays whole only where the element's first available face is the one that holds each of its characters; a family of one unranged face answers that without looking. Then the shape itself. `resolveWord` asks the shaper about every cluster separately, which is the right question and the wrong cost to pay on every word of a 130-page document. So the primary face shapes the whole word once — the same call the segment below makes anyway, one font object already cached — and a word with no `.notdef` in it is one part, the primary's, which is byte-for-byte what this loop did before. Only a word that actually fell through goes down the walk. That is also exactly Blink's own rule: fallback happens on a missing glyph, never speculatively.
      *
      * A run the walk could not place is D2's refusal, raised here rather than three modules later at `buildToUnicode`, because here the element and the cluster are both in hand and there the file is already half written.
      */
     const fallbackParts = (part: { start: number; end: number; emoji: boolean; text: string; }, parent: Element, request: FaceRequest, primary: FaceMatch, primaryCoords: Coords, sizePx: number, features: string[]) => {
         const whole = [{ ...part, match: primary, coords: primaryCoords }];
         if (part.text === '') return whole;
-        if (!shapeWord(primary.face.url, part.text, sizePx, features, undefined, shaperVariations(primaryCoords)).gids.includes(0)) return whole;
-        const resolved = resolveWord(part.text, request, table, sizePx);
+        if (holds(primary, parent, request, part.text) && !shapeWord(primary.face.url, part.text, sizePx, features, undefined, shaperVariations(primaryCoords)).gids.includes(0)) return whole;
+        const resolved = resolvedOf(part.text, request, sizePx);
         return resolved.runs.map((run) => {
-            const descriptor = run.face === null ? null : table.find((d) => d.id === run.face);
-            if (descriptor) options.passedOver?.(parent, request, descriptor.family);
-            const match = descriptor ? matchFace(table, descriptor.family, request) : null;
+            // The face the walk chose, never one looked up again by family name: several faces share a name where `unicode-range` splits a family.
+            const match = run.match;
+            if (match) options.passedOver?.(parent, request, match.face.family);
             if (!match) {
                 const clusters = [...run.text].map((ch) => 'U+' + ((ch.codePointAt(0) as number)).toString(16).toUpperCase().padStart(4, '0')).join(' ');
                 throw new CasterError(`caster: no face in ${JSON.stringify(request.families.join(', '))} covers ${JSON.stringify(run.text)} (${clusters}) at ${pathOf(parent)} — the printer embeds font PROGRAMS, so every cluster has to reach a family the document declares an @font-face for, and this stack fell through to the generic. ${resolved.errors.map((e) => e.reason).join('; ')}`, { element: pathOf(parent) });
@@ -991,6 +1130,11 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
     const neutralHeightPx: number[] = [];
     /** The segments that end in a hyphen Blink drew: its hyphen is the last glyph and carries no letter-spacing, so it is no part of the trailing-spacing vote. */
     const hyphenated = new Set<number>();
+    const deferred = new Map<string, DeferredRecord>();
+    const note: Note = (path, feature, paintedAs) => void deferred.set(`${path}\n${feature}`, { path, feature, paintedAs });
+    const noted = new Set<Element>();
+    /** One walk up to the nearest `lang` per element, not per word. */
+    const languages = new Map<Element, string | undefined>();
     const windowOf = lineWindows(container);
     const clipMemo = new Map<Element, Map<number, ClipSpec[]>>();
     const clipsOfCached = (parent: Element, page: number, chain: Matrix|null): ClipSpec[] => {
@@ -1023,12 +1167,15 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                 if (!parent)
                     throw new CasterError('caster: text node without a parent element');
                 const style = getComputedStyle(parent);
+                if (!noted.has(parent)) { noted.add(parent); noteUnpainted(style, pathOf(parent), note); }
                 const sizePx = parseFloat(style.fontSize);
                 const letterSpacingPx = style.letterSpacing === 'normal' ? 0 : parseFloat(style.letterSpacing);
                 const features = featureTagsFor(style, letterSpacingPx, { element: pathOf(parent) });
                 const owner = ownerOf(parent);
                 const declaredColor = options.colorOf?.(parent);
                 const declaredDecoration = options.decorationOf?.(parent);
+                if (!languages.has(parent)) languages.set(parent, languageOf(parent));
+                const language = languages.get(parent);
                 const request = requestFor(parent);
                 const family = familyOf(parent, request);
                 const primary = matchFace(table, family, request);
@@ -1036,7 +1183,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                     throw new CasterError(`caster: no face in ${family} matched ${JSON.stringify(request)}`);
                 const primaryCoords = coordsOf(parent, primary.face);
                 // E12A (`images.md`): a word may contain a cluster no font program can show. Without the option the word is one part and the loop below is that of E3 (`text-emission.md`) exactly; with it the word is split into the runs the shaper can carry and the clusters that become pictures, and the two are measured separately because they are measured against different things.
-                const wordText = transformCase(item.node.data.slice(item.start, item.end), style, pathOf(parent), true);
+                const wordText = transformCase(item.node.data.slice(item.start, item.end), style, pathOf(parent), true, language);
                 const rasterParts = options.emoji
                     ? splitForRaster(wordText, item.start)
                     : [{ start: item.start, end: item.end, emoji: false, text: wordText }];
@@ -1085,6 +1232,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                             advancePx: metrics.advancePx,
                             usedFont: metrics.usedFont,
                             line: -1,
+                            ...fadedWord(parent, p),
                             ...(chain && !isIdentityMatrix(chain.matrix) ? { chain: chain.matrix } : {}),
                         });
                         continue;
@@ -1096,7 +1244,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                         ? [{ start: part.start, end: part.end, rect: rects[0], hyphen: false }]
                         : splitByRect(item.node, part.start, part.end);
                     pieces.forEach((piece, pieceIndex) => {
-                        const word = transformCase(item.node.data.slice(piece.start, piece.end), style, pathOf(parent), piece.start === item.start);
+                        const word = transformCase(item.node.data.slice(piece.start, piece.end), style, pathOf(parent), piece.start === item.start, language);
                         // Where Blink hyphenated, the piece draws its hyphenation character after the word, and the text it stands for is a soft hyphen, so a reader's extraction rejoins the word (PDF 2.0 §14.8.2.2.3).
                         const hyphen = piece.hyphen ? hyphenateCharacterOf(parent) : '';
                         const text = hyphen.length === 1 ? word + '\u00AD' : word + hyphen;
@@ -1110,12 +1258,13 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                         if (hyphen)
                             hyphenated.add(segments.length);
                         neutralHeightPx.push(local?.hPx ?? piece.rect.height);
-                        let shaped = shapeWord(match.face.url, word + hyphen, sizePx, features, undefined, shaperVariations(coords));
+                        refuseMixedDirections(word, pathOf(parent));
+                        let shaped = shapeWord(match.face.url, word + hyphen, sizePx, features, language, shaperVariations(coords));
                         if (hyphen === '\u2010' && shaped.gids[shaped.gids.length - 1] === 0)
-                            shaped = shapeWord(match.face.url, word + '-', sizePx, features, undefined, shaperVariations(coords));
+                            shaped = shapeWord(match.face.url, word + '-', sizePx, features, language, shaperVariations(coords));
                         const upem = upemOf(match.face.url);
-                        // The PART's own family, not the element's first one: a fallback run is set in the face the walk found, and `ascentPx(fontString)` below reads the baseline off it. Naming the text face for an emoji run would place the picture on the text face's ascent.
-                        const fontString = `${style.fontStyle} ${style.fontWeight} ${sizePx}px "${match.face.family}"`;
+                        // The baseline is the line's, which the browser took from the element's first available font; a fallback run stands on it too (spec 003, requirement 11). The whole list, so the canvas answers for that font.
+                        const fontString = `${style.fontStyle} ${style.fontWeight} ${sizePx}px ${style.fontFamily}`;
                         const chain = chains?.chainOf(parent) ?? null;
                         const clips = options.clipsOf ? clipsOfCached(parent, page, chain && !isIdentityMatrix(chain.matrix) ? chain.matrix : null) : [];
                         segments.push({
@@ -1134,14 +1283,12 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                             instanceKey,
                             url: match.face.url,
                             sizePx,
-                            // Chromium paints a run's glyphs in `-webkit-text-fill-color`, which computes to `color` where it is unset (S110).
-                            color: style.webkitTextFillColor || style.color,
-                            rgb: parseRgb(style.webkitTextFillColor || style.color),
-                            ...alphaField(style.webkitTextFillColor || style.color),
+                            ...htmlInk(style, pathOf(parent), note),
                             ...(declaredColor?.declared ? { hint: declaredColor.declared } : {}),
                             ...(declaredColor?.color ? { colorHint: declaredColor.color } : {}),
                             ...(declaredColor?.overprint ? { overprint: declaredColor.overprint } : {}),
                             element: parent,
+                            ...fadedWord(parent, p),
                             ...(declaredDecoration ? { decoration: declaredDecoration } : {}),
                             letterSpacingPx,
                             xPx: local ? local.xPx : piece.rect.left - containerRect.left - page * COLUMN_WIDTH_PX,
@@ -1176,6 +1323,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                 ? { paintIndex: paintIndexOf(request.element, 'decoration') }
                 : {}),
             ...pageRectOf(request.element.getBoundingClientRect(), containerRect, ownedPage(request.element)),
+            ...faded(request.element),
             rgb: request.rgb,
             ...(request.alpha !== undefined ? { alpha: request.alpha } : {}),
             ...(request.color ? { color: request.color } : {}),
@@ -1189,18 +1337,24 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
     // Images are placed in the same pass and for the same reason: `placeImage` sets the element's transform to none for the length of one measurement, and a rectangle read while a probe was in the document would be the odd one out.
     const images: MeasuredImage[] = [];
     imageRequests.forEach((request, index) => {
+        // A picture that is not shown puts no ink on the page and has no `Figure` (spec 003, requirement 16): the question the text walk asks, so a `visibility: visible` child of a hidden box still prints.
+        if (!request.element.checkVisibility({ visibilityProperty: true })) return;
         // E10 (`coordinates-and-pages.md`): the element's own transform was captured before the pass neutralised it, and the chain is what its ancestors add to it.
         const parentChain = request.element.parentElement ? chains?.chainOf(request.element.parentElement) : null;
         const placement = placeImage(request.element, containerRect, {
             ...imageIntrinsicsOf(request, index),
             box: request.box,
             page: ownedPage(request.element),
-            within: request.element.closest('[data-beltype~="shell"]')?.getBoundingClientRect(),
             ...(chains ? { transform: chains.transformOf(request.element) } : {}),
             ...(parentChain && !isIdentityMatrix(parentChain.matrix) ? { chain: parentChain.matrix } : {}),
         });
         // R5's clip, applied to a picture rather than to a line (*the raster half of a continuation's drawing*, S42 for the raster, *a drawing inside a continuation was painted on no page*, S40 for the drawing). A straddling block's original carries its whole tail laid out below the cut and only clipped visually, so an image in that tail is expressed against the page its owner was assigned to and lands far below it — off the media box, painted where no reader can see it. The copy the reader sees is inside the continuation clone, which the walk collects now; without both halves the same picture is painted twice, or nowhere.
-        if (clipped(placement.page, placement.contentBoxPx.y, placement.contentBoxPx.h, request.element)) return;
+        const shown = shownOf(request.element, windowOf, containerRect, placement.page, options.clipToPage?.(placement.page, request.element) ?? null, placement.contentBoxPx.y, placement.contentBoxPx.h);
+        if (shown === 'out') return;
+        const clips: ClipSpec[] = [
+            ...(options.pictureClipsOf?.(request.element, placement.page, null) ?? []),
+            ...(shown.clip ? [{ path: shown.clip, evenOdd: false, reason: 'the page cuts it' }] : []),
+        ];
         images.push({
             index,
             path: request.path,
@@ -1210,6 +1364,9 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                 : {}),
             page: placement.page,
             placement,
+            ...faded(request.element),
+            ...(clips.length > 0 ? { clips } : {}),
+            ...(shown.yPt ? { cutPt: shown.yPt } : {}),
         });
     });
     // SVG text goes through the same shaper and the same run model as every other word on the page; only the positions come from a different DOM call.
@@ -1225,11 +1382,18 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
             familyOf,
             coordsOf,
             domIndex: (domIndexOf.get(request.element) as number),
+            note,
+            fallbackParts,
+            windowOf,
+            clipped,
+            clipsOf: options.pictureClipsOf,
+            faded: fadedWord,
         });
     }
     const vectors: MeasuredVector[] = vectorRequests.map((request) => ({
         ...request,
         domIndex: (domIndexOf.get(request.element) as number),
+        ...faded(request.element),
     }));
     // The transforms go back on for exactly one pass, and the plan's other method is measured against the one that was used: the segment's painted bounding box, mapped back through the inverse of its chain. It happens here rather than at the end because `Range.insertNode` splits the text node it lands in, so after the probe pass below no recorded offset points at the text it was recorded for. Both answers travel to the sidecar so the exit notes can quote the difference rather than assert it.
     if (chains) {
@@ -1319,6 +1483,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
         usedInstances: [...usedInstances.values()],
         claimed,
         pageCount: pageCountOf(segments, paints, images, vectors, emoji),
+        deferred: [...deferred.values()],
         containerScrollWidthPx: container.scrollWidth,
         trailingLetterSpacing,
         trailingSamples,
@@ -1399,6 +1564,8 @@ function groupLines(segments: MeasuredSegment[]): MeasuredLine[] {
             run.features.join(',') === segment.features.join(',') &&
             run.sizePx === segment.sizePx &&
             run.color === segment.color &&
+            run.alpha === segment.alpha &&
+            run.fade === segment.fade &&
             // E8 (`colour.md`): two segments the browser painted the same colour are still two runs when one of them declares a CMYK or spot hint and the other does not, because the operator that opens them is a different operator.
             colorKey(run.colorHint) === colorKey(segment.colorHint) &&
             run.overprint === segment.overprint &&
@@ -1424,6 +1591,8 @@ function groupLines(segments: MeasuredSegment[]): MeasuredLine[] {
                 ...(segment.colorHint ? { colorHint: segment.colorHint } : {}),
                 ...(segment.overprint ? { overprint: segment.overprint } : {}),
                 ...(segment.element ? { element: segment.element } : {}),
+                ...(segment.fade ? { fade: segment.fade } : {}),
+                ...(segment.paintIndex !== undefined ? { paintIndex: segment.paintIndex } : {}),
                 ...(segment.decoration ? { decoration: segment.decoration } : {}),
                 letterSpacingPx: segment.letterSpacingPx,
                 segments: [segment],
@@ -1469,7 +1638,7 @@ export function svgWords(element: SVGTextContentElement, rendered: string): { st
  *
  * @throws {CasterError} The rendered character count disagrees with `getNumberOfChars()`, or no face in the family matches.
  */
-function measureSvgText(request: SvgTextRequest, ctx: { claimed: Set<Text>; container: HTMLElement; containerRect: DOMRect; table: FaceDescriptor[]; paragraphs: MeasuredParagraph[]; segments: MeasuredSegment[]; usedInstances: Map<string,{ instanceKey: string; faceId: string; url: string; coords: Coords; }>; familyOf: (parent: Element,request: FaceRequest) => string; coordsOf: (parent: Element,face: FaceDescriptor) => Coords; domIndex: number; }) {
+function measureSvgText(request: SvgTextRequest, ctx: { claimed: Set<Text>; container: HTMLElement; containerRect: DOMRect; table: FaceDescriptor[]; paragraphs: MeasuredParagraph[]; segments: MeasuredSegment[]; usedInstances: Map<string,{ instanceKey: string; faceId: string; url: string; coords: Coords; }>; familyOf: (parent: Element,request: FaceRequest) => string; coordsOf: (parent: Element,face: FaceDescriptor) => Coords; domIndex: number; note: Note; fallbackParts: (part: { start: number; end: number; emoji: boolean; text: string }, parent: Element, request: FaceRequest, primary: FaceMatch, primaryCoords: Coords, sizePx: number, features: string[]) => { start: number; end: number; text: string; match: FaceMatch; coords: Coords }[]; windowOf: ReturnType<typeof lineWindows>; clipped: (page: number, topPx: number, heightPx: number, element: Element) => boolean; clipsOf: MeasureOptions['pictureClipsOf']; faded: (element: Element, block: Element) => { fade?: Fade; paintIndex?: number }; }) {
     const element = request.element;
     const rendered = (element.textContent ?? '').replace(/\s+/gu, ' ').trim();
     if (rendered === '')
@@ -1495,9 +1664,7 @@ function measureSvgText(request: SvgTextRequest, ctx: { claimed: Set<Text>; cont
         if (!match)
             throw new CasterError(`caster: no face in ${family} matched the <text> at ${request.domPath}`);
         const coords = ctx.coordsOf(owner, match.face);
-        const instanceKey = instanceKeyOf(match.face.id, coords);
-        ctx.usedInstances.set(instanceKey, { instanceKey, faceId: match.face.id, url: match.face.url, coords });
-        return { style: own, sizePx, letterSpacingPx, features, match, coords, instanceKey, upem: upemOf(match.face.url), key: `${instanceKey} ${sizePx} ${letterSpacingPx} ${features.join(',')}` };
+        return { style: own, sizePx, letterSpacingPx, features, request: faceRequest, match, coords, key: `${instanceKeyOf(match.face.id, coords)} ${sizePx} ${letterSpacingPx} ${features.join(',')}` };
     };
     const font = (owner: Element) => { let f = fonts.get(owner); if (!f) fonts.set(owner, f = fontOf(owner)); return f; };
     // The turn of the user space is the line's chain, as a rotated HTML line carries one: words are placed on the translated and scaled space (`placed`), unturned, and the chain `placed⁻¹ · toContainer` is the rotation about the user space's origin that the `cm` writes. A matrix with no turn leaves the chain the identity, and it is omitted.
@@ -1517,14 +1684,29 @@ function measureSvgText(request: SvgTextRequest, ctx: { claimed: Set<Text>; cont
     const columnOffset = activeFrame() ? 0 : request.page * COLUMN_WIDTH_PX;
     // A `<tspan>` paints with its own computed `fill`, which the `<text>` may not share: Mermaid fills an actor's `<text>` with the box's own colour and its `<tspan>` black, so the `<text>`'s fill printed the label invisible. Each rendered character's paint is its text node's parent's, indexed as `rendered` collapses whitespace.
     const owners: Element[] = [];
+    /** …and where it stands in its text node, for its rectangle. */
+    const places: [Text, number][] = [];
     let space = true;
     const paintWalker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
     for (let n = paintWalker.nextNode(); n; n = paintWalker.nextNode()) {
-        for (const ch of (n as Text).data.split('')) {
+        for (const [at, ch] of (n as Text).data.split('').entries()) {
             const white = /\s/u.test(ch);
             if (white && space) continue;
             owners.push((n as Text).parentElement ?? element);
+            places.push([n as Text, at]);
             space = white;
+        }
+    }
+    // Directions are asked of each word as its text node holds it, divided by face, and not of the pieces `svgWords` cuts by position: the browser's reordering of a mixed word makes a jump of its own, and each side of it would pass.
+    for (const word of rendered.matchAll(/\S+/gu)) {
+        if (!RIGHT_TO_LEFT.test(word[0])) continue;
+        let from = word.index;
+        for (let i = from + 1; i <= word.index + word[0].length; i++) {
+            if (i < word.index + word[0].length && owners[i] === owners[from]) continue;
+            const owner = owners[from] ?? element;
+            const f = font(owner);
+            for (const part of ctx.fallbackParts({ start: from, end: i, emoji: false, text: rendered.slice(from, i) }, owner, f.request, f.match, f.coords, f.sizePx, f.features)) refuseMixedDirections(part.text, request.domPath);
+            from = i;
         }
     }
     // A word whose characters change face or size inside it (`a<tspan font-weight="bold">b</tspan>`) is two runs, one per font.
@@ -1538,26 +1720,49 @@ function measureSvgText(request: SvgTextRequest, ctx: { claimed: Set<Text>; cont
         }
         out.push({ start: from, end: word.end, text: rendered.slice(from, word.end) });
         return out;
+    }).flatMap((word) => {
+        // …and divided by face as an HTML word is: by `unicode-range`, then by the glyphs a face has.
+        const owner = owners[word.start] ?? element;
+        const f = font(owner);
+        return ctx.fallbackParts({ ...word, emoji: false }, owner, f.request, f.match, f.coords, f.sizePx, f.features);
     });
+    // The boxes around the drawing hide and cut its words as they do its shapes.
+    let drawing = element.ownerSVGElement as SVGElement;
+    while ((drawing as SVGElement & { ownerSVGElement: SVGSVGElement|null }).ownerSVGElement) drawing = (drawing as SVGSVGElement).ownerSVGElement as SVGSVGElement;
+    const clips = ctx.clipsOf?.(drawing, request.page, turn) ?? [];
     words.forEach((match2) => {
         const { start, end } = match2;
+        // A word a box hides is not in the file, as a line of HTML is not: it is asked of the rectangle the browser gives the word.
+        const range = document.createRange();
+        range.setStart(...(places[start] as [Text, number]));
+        range.setEnd((places[end - 1] as [Text, number])[0], (places[end - 1] as [Text, number])[1] + 1);
+        const rect = range.getBoundingClientRect();
+        const owner = owners[start] ?? element;
+        // And a word of a cut drawing goes whole to the page that holds its top, by the rule for a line (spec 003, requirement 15).
+        const local = pageRectOf(rect, ctx.containerRect, activeFrame() ? request.page : null);
+        if (hiddenLine(ctx.windowOf(owner), rect, owner) || ctx.clipped(request.page, lineTop(local.yPx, local.hPx, owner), local.hPx, element)) return;
         const paint = getComputedStyle(owners[start] ?? element);
-        const { sizePx, letterSpacingPx, features, match, coords, instanceKey, upem, style: own } = font(owners[start] ?? element);
-        const color = paint.fill && paint.fill.startsWith('rgb') ? paint.fill : paint.color;
+        const { sizePx, letterSpacingPx, features, style: own } = font(owners[start] ?? element);
+        const { match, coords } = match2;
+        const instanceKey = instanceKeyOf(match.face.id, coords);
+        ctx.usedInstances.set(instanceKey, { instanceKey, faceId: match.face.id, url: match.face.url, coords });
+        const upem = upemOf(match.face.url);
         const first = element.getStartPositionOfChar(start);
         const last = element.getEndPositionOfChar(end - 1);
         // `getStartPositionOfChar` answers the alignment point, before `dominant-baseline` or `alignment-baseline` moved the glyphs; `getExtentOfChar` answers the moved cell, whose top is the alphabetic baseline less the ascent. Measured 2026-11-07 on Chromium: 16px sans-serif at y=100 starts at 100 under every baseline, its cell's top at 86 under `alphabetic`, 91 under `central`, 90.19 under `middle`. Mermaid centres every sequence-diagram label this way.
         const aligned = (paint.dominantBaseline !== 'auto' && paint.dominantBaseline !== 'alphabetic') || !['auto', 'baseline', 'alphabetic'].includes(paint.alignmentBaseline);
-        const shift = aligned ? element.getExtentOfChar(start).y + ascentPx(`${own.fontStyle} ${own.fontWeight} ${own.fontSize} "${match.face.family}"`) - first.y : 0;
+        const shift = aligned ? element.getExtentOfChar(start).y + ascentPx(`${own.fontStyle} ${own.fontWeight} ${own.fontSize} ${own.fontFamily}`) - first.y : 0;
         const [startX, startY] = apply(placed, first.x, first.y + shift);
         const [endX] = apply(placed, last.x, last.y + shift);
+        noteUnpainted(paint, request.domPath, ctx.note);
         refuseMissingSmallCaps(match.face, features, match2.text, { element: request.domPath });
-        const shaped = shapeWord(match.face.url, match2.text, sizePx, features, undefined, shaperVariations(coords));
+        const shaped = shapeWord(match.face.url, match2.text, sizePx, features, languageOf(owners[start] ?? element), shaperVariations(coords));
         ctx.segments.push({
             index: ctx.segments.length,
             paragraph,
             block: 'svg-text',
             ...(turn ? { chain: turn } : {}),
+            ...(clips.length > 0 ? { clips } : {}),
             blockPath: request.domPath,
             owner: request.owner,
             page: request.page,
@@ -1570,10 +1775,9 @@ function measureSvgText(request: SvgTextRequest, ctx: { claimed: Set<Text>; cont
             instanceKey,
             url: match.face.url,
             sizePx,
-            color,
-            rgb: parseRgb(color),
-            ...alphaField(color),
+            ...svgInk(paint, request.domPath, ctx.note),
             element,
+            ...ctx.faded(owners[start] ?? element, element),
             letterSpacingPx,
             xPx: startX - columnOffset,
             rightPx: endX - columnOffset,

@@ -19,6 +19,7 @@ import { buildToUnicode } from '../src/fonts/toUnicode.ts';
 import { sha256Hex, textColumns } from '../src/displayList/build.ts';
 import { sha256Bytes } from '../src/sha256.ts';
 import { matchFace } from '../src/fonts/fontResolve.ts';
+import { charsOf, cutAndPrint, SMALL_PAGE } from './cut.ts';
 import { inPage } from './inPage.ts';
 import { programStats, sfntEntries } from '../src/fonts/fontProgram.ts';
 import { loadSubsetter, subsetFace } from '../src/fonts/hbSubset.ts';
@@ -400,4 +401,34 @@ test('a family split by unicode-range is one composite face, and where ranges ov
   assert.deepEqual(answer.one, [['ABab', 'only']]);
   // The first available font is the one that holds the space.
   assert.deepEqual(answer.space, ['low', 'low']);
+});
+
+test('a run in a fallback face stands on the line’s baseline, the first available font’s', async () => {
+  const printed = await cutAndPrint(readFileSync(new URL('../fixtures/faces/fallback.html', import.meta.url), 'utf8'), SMALL_PAGE);
+  const drawn = charsOf(printed);
+  assert.equal(drawn.map((c) => c.char).join(''), 'xxαxx');
+  assert.notEqual(drawn[2].font, drawn[0].font, 'the alpha is set in the fallback face');
+  for (const c of drawn) assert.ok(Math.abs(c.baseline - drawn[0].baseline) <= 0.01, `"${c.char}" stands at ${c.baseline}, the line at ${drawn[0].baseline}`);
+});
+
+test('a family split by unicode-range prints each letter in its face, with the browser’s gaps, in HTML and in SVG', async () => {
+  // The gap between the two words of "All WORDS" as the browser placed them, in the paragraph and in the drawing, in px.
+  const gaps = `(() => {
+    const range = document.createRange();
+    const node = document.querySelectorAll('p')[1].firstChild;
+    const box = (from) => { range.setStart(node, from); range.setEnd(node, from + 1); return range.getBoundingClientRect(); };
+    const text = document.querySelectorAll('text')[1];
+    return [box(4).left - box(2).right, text.getStartPositionOfChar(4).x - text.getEndPositionOfChar(2).x];
+  })()`;
+  // The fixture's sheet goes in the head, so both faces are asked for before the cut.
+  const [css, body] = readFileSync(new URL('../fixtures/faces/ranges.html', import.meta.url), 'utf8').split('<style>')[1].split('</style>');
+  const printed = await cutAndPrint(body, `${SMALL_PAGE} ${css}`, {}, gaps);
+  const lines = new Map<number, ReturnType<typeof charsOf>>();
+  for (const c of charsOf(printed)) lines.set(c.baseline, [...lines.get(c.baseline) ?? [], c]);
+  assert.deepEqual([...lines.values()].map((line) => line.map((c) => c.char).join('')), ['ABab 12 xyZ', 'All WORDS', 'ABab 12 xyZ', 'All WORDS']);
+  for (const c of [...lines.values()].flat().filter((c) => c.char !== ' ')) assert.match(c.font, /[a-z]/u.test(c.char) ? /JetBrains/u : /Crimson/u, `"${c.char}" is set in ${c.font}`);
+  [...lines.values()].filter((_, i) => i % 2 === 1).forEach((line, i) => {
+    const gap = line[4].x - line[2].right;
+    assert.ok(Math.abs(gap - printed.seen[i] * 0.75) <= 0.1, `${i === 0 ? 'HTML' : 'SVG'}: the gap is ${gap} pt, the browser's ${printed.seen[i] * 0.75}`);
+  });
 });

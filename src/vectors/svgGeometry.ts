@@ -19,13 +19,14 @@
  */
 import { apply, mul, IDENTITY } from '../coordinates/matrix.ts';
 import { RASTER_DPI, bboxOf, periodsFor, unrollGradient } from './cssBoxes.ts';
-import { toPdfMatrix } from '../coordinates/ctm.ts';
+import { invert, toPdfMatrix } from '../coordinates/ctm.ts';
 import { PX_TO_PT } from '../coordinates/units.ts';
 import { pageGeometryFor } from '../coordinates/pageGeometry.ts';
 import { cssShapePath, domMatrix, parsePath, roundedRectPath, shapePath, transformPath } from './pathData.ts';
 import { markerAttributes, markerPlacements, viewBoxMatrix } from './svgMarkers.ts';
-import { aboveClip, domPathOf, featureTagsFor, svgWords } from '../measure/textMeasure.ts';
+import { shownOf, domPathOf, featureTagsFor, svgWords, languageOf, refuseMixedDirections } from '../measure/textMeasure.ts';
 import type { PageClip } from '../measure/textMeasure.ts';
+import { lineWindows } from '../measure/conservation.ts';
 import { glyphOutline, shapeWord, upemOf } from '../fonts/hbShaper.ts';
 import { shaperVariations } from '../fonts/axisMap.ts';
 import { blendName, clientToLocalMatrix, emptyNodeCommon, holdsOpenBlend, pageOfElement, placeBox, quantiseIfFramed, parseCssColor } from './vector.ts';
@@ -187,7 +188,7 @@ function localMatrix(element: Element): Matrix {
  * @param options - `clipToPage` is R5's clip, the same one `measureText` takes: a drawing the engine laid out and then clipped belongs to the continuation clone that carries it, and the clone is what paints it (*a drawing inside a continuation was painted on no page*, DESIGN.md S40). `chains` is the chain builder of `coordinates-and-pages.md` (E10). The transforms of every HTML ancestor between the page element and the `<svg>` are neutralised inside it, so `getScreenCTM()` answers with the SVG's own transform chain and the element's untransformed position and nothing else; the HTML chain becomes the `cm` the whole figure is painted under. SVG-internal transforms stay here, where the browser already composed them.
  * @throws {CasterError} The drawing names a marker, paint server, clip path or mask that is not in the `<svg>` or is not the element it should be, a gradient has no stops, or a raster fallback would have to set text.
  */
-export function collectSvg(options: { container: HTMLElement; order: PaintOrder; roots: SvgRoot[]; chains: ChainContext; clipToPage?: (page: number,element: Element) => PageClip|null; faceOf?: FaceOf; }): SvgResult {
+export function collectSvg(options: { container: HTMLElement; order: PaintOrder; roots: SvgRoot[]; chains: ChainContext; clipToPage?: (page: number,element: Element) => PageClip|null; faceOf?: FaceOf; pictureClipsOf?: (picture: Element, page: number, chain: Matrix|null) => ClipSpec[]; }): SvgResult {
   const { container, order, roots, chains } = options;
   const containerRect = container.getBoundingClientRect();
   const out: SvgResult = {
@@ -202,6 +203,8 @@ export function collectSvg(options: { container: HTMLElement; order: PaintOrder;
     outlined: [],
   };
 
+  const windowOf = lineWindows(container);
+
   for (const root of roots) {
     const svg = root.element;
     const rect = svg.getBoundingClientRect();
@@ -209,7 +212,7 @@ export function collectSvg(options: { container: HTMLElement; order: PaintOrder;
     const page = placement.page;
     // R5's clip, applied to a whole drawing rather than to a line (*a drawing inside a continuation was painted on no page*, DESIGN.md S40). A straddling block's original carries its tail laid out below the cut and only clipped, so a drawing in that tail is expressed against the page the block was assigned to and lands far below it — off the media box, painted nowhere anybody can see. The copy the reader sees is inside the continuation clone, which the walk now collects; this is the other half of that, and without it the same drawing would be painted twice.
     const area = options.clipToPage?.(page, root.element) ?? null;
-    if (area && (placement.box.y >= area.bottomPx - 0.01 || aboveClip(area, placement.box.y, placement.box.h))) continue;
+    const shown = shownOf(svg, windowOf, containerRect, page, area, placement.box.y, placement.box.h);
     const toPage = placement.toPage;
     const clientToLocal = clientToLocalMatrix(page, containerRect);
 
@@ -255,14 +258,19 @@ export function collectSvg(options: { container: HTMLElement; order: PaintOrder;
       const node = paintElement(context, child, []);
       if (node) children.push(node);
     }
-    if (children.length === 0) continue;
+    // A drawing hidden whole is still walked, for its words: the measurement is handed them and drops each.
+    if (shown === 'out' || children.length === 0) continue;
 
     const chain = chains.chainOf(svg);
     const node: VectorNode = {
       ...emptyNodeCommon(root.domPath, 'svg'),
       kind: 'group',
       children,
-      clips: viewport,
+      clips: [
+        ...(options.pictureClipsOf?.(svg, page, chain?.matrix ?? null) ?? []),
+        ...(shown.clip ? [{ path: chain ? transformPath(shown.clip, invert(toPdfMatrix(chain.matrix, pageGeometryFor(page)))) : shown.clip, evenOdd: false, reason: 'the page cuts it' }] : []),
+        ...viewport,
+      ],
       bboxPt: bboxOf(children),
       forceForm: false,
       formReason: '',
@@ -277,6 +285,7 @@ export function collectSvg(options: { container: HTMLElement; order: PaintOrder;
       paintIndex: order.content.get(svg) ?? Number.MAX_SAFE_INTEGER,
       page,
       node,
+      ...(shown.yPt ? { cutPt: shown.yPt } : {}),
     });
   }
 
@@ -1121,8 +1130,10 @@ function textOutline(context: SvgContext, element: SVGTextElement): Path {
   const variations = shaperVariations(coords);
   const scale = parseFloat(style.fontSize) / upemOf(url);
   const features = featureTagsFor(style, style.letterSpacing === 'normal' ? 0 : parseFloat(style.letterSpacing), { element: domPath });
+  // Asked of the words as they are written, not of the pieces `svgWords` cuts by position, which a mixed word's reordering divides.
+  for (const word of rendered.match(/\S+/gu) ?? []) refuseMixedDirections(word, domPath);
   for (const word of svgWords(element, rendered)) {
-    const shaped = shapeWord(url, word.text, parseFloat(style.fontSize), features, undefined, variations);
+    const shaped = shapeWord(url, word.text, parseFloat(style.fontSize), features, languageOf(element), variations);
     if (shaped.direction === 'rtl') throw new CasterError(`svgGeometry: the <text> at ${domPath} runs right to left, which its outlines are not yet placed for`, { element: domPath });
     let cluster = -1;
     let pen = 0;
