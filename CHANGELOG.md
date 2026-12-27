@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Two appended documents with a parent field of one full name are refused** (specs/004-list-contract). Only end fields were compared, so two top-level fields of one name reached the file when their end fields differed. The sentence is the one a shared end field gets, and the report's count of fields is unchanged.
+- **A list no writer could write is refused by name** (specs/004-list-contract). `validateList` passed segment or glyph arrays that disagree, a face with no units per em, a form that is not held or is drawn inside itself, a nested raster that is not held, and a facsimile with no file. forme says the same sentence for each. Every committed list passes.
 
 ## 0.2.16 — 2026-12-21
 

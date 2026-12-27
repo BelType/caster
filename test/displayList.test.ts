@@ -30,7 +30,7 @@ import { photoVerdict } from '../src/images/photoRule.ts';
 import { decodePng } from '../src/images/png.ts';
 import { launchBrowser } from './launch.ts';
 
-import type { DisplayList, LinkItem, StructElement, TextItem, WriterRecords } from '../src/displayList.ts';
+import type { DisplayList, GroupItem, LinkItem, StructElement, TextItem, VectorItem, WriterRecords } from '../src/displayList.ts';
 
 const PACKAGE = path.dirname(fileURLToPath(new URL('../package.json', import.meta.url)));
 const LISTS = path.join(PACKAGE, 'fixtures', 'lists');
@@ -696,4 +696,37 @@ test('in the page: one WebP painted twice is decoded once, names one blob of pix
     await browser.close();
     server.close();
   }
+});
+
+/** The list's first text item, as `item A of page P`, and its place in `page.items`. */
+function firstText(list: DisplayList): { item: TextItem; where: string } {
+  const at = list.pages[0].items.findIndex((i) => i.kind === 'text');
+  return { item: list.pages[0].items[at] as TextItem, where: `item ${at} of page 1` };
+}
+
+test('validateList refuses a list no writer could write, in a sentence that names the item or the resource', () => {
+  /** `change` returns the sentence the list must be refused in. */
+  const refused = (name: string, change: (list: DisplayList) => string) => {
+    const list = listOf(name);
+    const sentence = change(list);
+    assert.throws(() => validateList(list), (error: unknown) => error instanceof CasterError && error.message === `caster: ${sentence}`, sentence);
+  };
+  /** The first drawing of page 1 that is a group, and its place. */
+  const group = (list: DisplayList) => {
+    const at = list.pages[0].items.findIndex((i) => i.kind === 'group');
+    return { item: list.pages[0].items[at] as GroupItem, where: `item ${at} of page 1` };
+  };
+  const nested = (items: VectorItem[], kind: VectorItem['kind']): VectorItem => ({ kind, origin: { domPath: 'x', label: 'x' }, ...(kind === 'form' ? { form: items.length ? 'a' : 'gone', matrix: [1, 0, 0, 1, 0, 0] } : { table: 'rasters', source: 99 }) }) as VectorItem;
+
+  refused('cast', (list) => { const { item, where } = firstText(list); item.segments.x.pop(); const n = item.segments.firstGlyph.length; return `the text at ${where} has segments of unequal or no length (${n} first glyphs, ${n} starts, ${n - 1} positions, ${n} spaces)`; });
+  refused('cast', (list) => { const { item, where } = firstText(list); item.segments = { firstGlyph: [], start: [], x: [], spaceBefore: [] }; return `the text at ${where} has segments of unequal or no length (0 first glyphs, 0 starts, 0 positions, 0 spaces)`; });
+  refused('cast', (list) => { const { item, where } = firstText(list); item.glyphs.advances.pop(); const n = item.glyphs.ids.length; return `the text at ${where} has ${n} glyph ids, ${n - 1} advances and ${n} clusters`; });
+  refused('cast', (list) => { const { item, where } = firstText(list); item.segments.firstGlyph[0] = 1; return `the text at ${where} starts segment 0 at glyph 1; the first starts at 0, none starts before the one before it, and none past its ${item.glyphs.ids.length} glyphs`; });
+  refused('cast', (list) => { const { item, where } = firstText(list); const n = item.segments.firstGlyph.length; item.segments.firstGlyph[n - 1] = 999; return `the text at ${where} starts segment ${n - 1} at glyph 999; the first starts at 0, none starts before the one before it, and none past its ${item.glyphs.ids.length} glyphs`; });
+  refused('cast', (list) => { const { item, where } = firstText(list); delete list.resources.fonts.find((f) => f.key === item.font)!.upem; return `the text at ${where} is in the font ${item.font}, whose instance holds no units per em`; });
+  refused('vector-roads', (list) => { const { item, where } = group(list); item.items.push(nested([], 'form')); return `the drawing at ${where} names the form gone, which resources.forms does not hold`; });
+  refused('vector-roads', (list) => { const { item, where } = group(list); item.softMask = { type: 'alpha', bbox: item.bbox, items: [nested([], 'form')] }; return `the drawing at ${where} names the form gone, which resources.forms does not hold`; });
+  refused('vector-roads', (list) => { const { item } = group(list); list.resources.forms.a = { bbox: [0, 0, 1, 1], items: [] }; list.resources.forms.a.items.push(nested([item], 'form')); item.items.push(nested([item], 'form')); return 'the form a is drawn inside itself'; });
+  refused('vector-roads', (list) => { const { item, where } = group(list); item.items.push(nested([], 'raster')); return `the raster at ${where} names rasters 99, which the resources do not hold`; });
+  refused('facsimile', (list) => { const [key, image] = Object.entries(list.resources.images).find(([, i]) => i.kind === 'facsimile')!; delete image.blob; return `the facsimile ${key} (${image.domPath}) names no file`; });
 });

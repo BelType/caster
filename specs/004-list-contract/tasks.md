@@ -23,9 +23,9 @@ Each test is written first and run red. A, B, C and D can run at the same time: 
 
 **D. The list** (`src/displayList.ts`, `src/displayList/validate.ts`; `forme/src/read.rs`, `list.rs`, `validate.rs`). Not beside spec 003, which changes the same files. This goes first.
 - [x] The rule for the number in the header of `src/displayList.ts`, cited from `forme/src/list.rs`. Test: none (prose); forme cites it in its own commit.
-- [ ] `test/displayList.test.ts`: the broken lists of the plan's table, each with its sentence. *Today `validateList` passes them.*
+- [x] `test/displayList.test.ts`: the broken lists of the plan's table, each with its sentence. *Today `validateList` passes them.* Test: `test/displayList.test.ts`, *validateList refuses a list no writer could write*.
 - [ ] `forme/tests/corpus.rs`: the same lists, the same sentences. *Today forme panics.*
-- [ ] The checks, in both. Proof: both tests, and every committed list still passes.
+- [x] The checks, in both. Proof: both tests, and every committed list still passes. Test: the same, and `identity -- replay` (forme's half is forme's).
 - [ ] `forme/src/read.rs`: a lone surrogate in `alt`, in a link's address and in a form's key reads as U+FFFD; one in `kind` is refused. An attribute object with one in an entry of `Headers` reads, and the entry equals the `id` it names, read the same way; one in `Scope` is refused. *Today all are refused.* The comments that say only a text takes one, in `read.rs` and `list.rs`, are corrected.
 - [ ] `forme/tests/corpus.rs`: a list with 500 nested groups is written, on a thread of 64 MiB; one of 1 300 levels is refused as too deep. *Today both are "not JSON".* The reader's own unit test uses closed brackets: `"[".repeat(1200) + &"]".repeat(1200)` is read, and 1 300 opened and closed are refused with the "too deep" sentence. *Today both are refused, as "recursion limit exceeded".* The 130 unclosed brackets leave the list of bad texts: they fail at their end whatever the limit.
 - [ ] The limit, its sentence, the thread in `src/main.rs`.

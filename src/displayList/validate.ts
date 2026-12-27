@@ -10,7 +10,7 @@
 import { CasterError } from '../errors.ts';
 import { parseJpeg } from '../images/jpeg.ts';
 
-import type { DisplayList, Item, LinkItem, Paint, StructElement, VectorItem } from '../displayList.ts';
+import type { DisplayList, ImageItem, Item, LinkItem, Paint, StructElement, TextItem, VectorItem } from '../displayList.ts';
 
 /** The version this module and the writer read. */
 export const LIST_VERSION = 8;
@@ -114,6 +114,49 @@ function checkSamples(list: DisplayList) {
   }
 }
 
+/** The arrays the writer indexes by one another: the segments', the glyphs', the order of the segments' first glyphs, and the units per em the advances are in. */
+function checkArrays(list: DisplayList, item: TextItem, p: number, at: number) {
+  const refuse = (what: string) => new CasterError(`caster: the text at item ${at} of page ${p + 1} ${what}`, { listItem: { page: p, item: at } });
+  const { firstGlyph, start, x, spaceBefore } = item.segments;
+  const count = firstGlyph.length;
+  if (count === 0 || start.length !== count || x.length !== count || spaceBefore.length !== count)
+    throw refuse(`has segments of unequal or no length (${count} first glyphs, ${start.length} starts, ${x.length} positions, ${spaceBefore.length} spaces)`);
+  const { ids, advances, clusters } = item.glyphs;
+  if (advances.length !== ids.length || clusters.length !== ids.length)
+    throw refuse(`has ${ids.length} glyph ids, ${advances.length} advances and ${clusters.length} clusters`);
+  firstGlyph.forEach((first, n) => {
+    if ((n === 0 && first !== 0) || first < (firstGlyph[n - 1] ?? 0) || first > ids.length)
+      throw refuse(`starts segment ${n} at glyph ${first}; the first starts at 0, none starts before the one before it, and none past its ${ids.length} glyphs`);
+  });
+  if (list.resources.fonts.some((instance) => instance.key === item.font && !instance.upem))
+    throw refuse(`is in the font ${item.font}, whose instance holds no units per em`);
+}
+
+/**
+ * A drawing and everything under it, its mask and the forms it names among it: every form held and none drawn inside itself, every nested raster held.
+ *
+ * @param chain - The forms the walk is inside.
+ * @param seen - The forms already walked whole, so a form drawn many times is walked once.
+ */
+function checkDrawing(list: DisplayList, item: VectorItem, chain: string[], seen: Set<string>, p: number, at: number) {
+  const where = `item ${at} of page ${p + 1}`;
+  const refuse = (sentence: string) => new CasterError(`caster: ${sentence}`, { listItem: { page: p, item: at } });
+  const walk = (items: VectorItem[]) => { for (const child of items) checkDrawing(list, child, chain, seen, p, at); };
+  walk(item.softMask?.items ?? []);
+  if (item.kind === 'group') walk(item.items);
+  if (item.kind === 'raster' && !list.resources.rasters[item.source])
+    throw refuse(`the raster at ${where} names ${item.table} ${item.source}, which the resources do not hold`);
+  if (item.kind !== 'form') return;
+  if (chain.includes(item.form)) throw refuse(`the form ${item.form} is drawn inside itself`);
+  const form = Object.hasOwn(list.resources.forms, item.form) ? list.resources.forms[item.form] : undefined;
+  if (!form) throw refuse(`the drawing at ${where} names the form ${item.form}, which resources.forms does not hold`);
+  if (seen.has(item.form)) return;
+  seen.add(item.form);
+  chain.push(item.form);
+  walk(form.items);
+  chain.pop();
+}
+
 /** One key per instance, its widths sorted, and a width for every glyph a text item shows and every space glyph it names. */
 function checkFonts(list: DisplayList) {
   const widths = new Map<string, Set<number>>();
@@ -130,6 +173,7 @@ function checkFonts(list: DisplayList) {
     const have = widths.get(item.font);
     if (!have)
       throw new CasterError(`caster: a text item names the font ${item.font}, and the display list holds no instance under that key`, { listItem: { page: p, item: at } });
+    checkArrays(list, item, p, at);
     for (const gid of [...item.glyphs.ids, item.space]) {
       if (gid !== 0 && !have.has(gid))
         throw new CasterError(`caster: the display list holds no width for glyph ${gid} of ${item.font}; the builder writes one for every glyph a text item shows and every space glyph it names`, { listItem: { page: p, item: at } });
@@ -228,6 +272,7 @@ function vectorCmyk(item: VectorItem): boolean {
 /** Every resource key a page item names, and each page's marked content opened and closed in turn. */
 function checkItems(list: DisplayList) {
   const { images, rasters, emoji } = list.resources;
+  const seen = new Set<string>();
   list.pages.forEach((page, p) => {
     let open = -1;
     page.items.forEach((item: Item, at) => {
@@ -239,6 +284,11 @@ function checkItems(list: DisplayList) {
       const alpha = item.kind === 'text' || (item.kind === 'shape' && 'rect' in item) ? item.fill.alpha : undefined;
       if (alpha !== undefined && !(typeof alpha === 'number' && alpha >= 0 && alpha < 1))
         throw new CasterError(`caster: the fill at ${where} has alpha ${String(alpha)}; an alpha is a number from 0 up to but not including 1, and absent where the paint is opaque`, { listItem: { page: p, item: at } });
+      const image = item.kind === 'image' ? images[item.source] : undefined;
+      if (image?.kind === 'facsimile' && image.blob === undefined)
+        throw new CasterError(`caster: the facsimile ${(item as ImageItem).source} (${image.domPath}) names no file`, { listItem: { page: p, item: at } });
+      if (item.kind === 'form' || item.kind === 'group' || (item.kind === 'shape' && !('rect' in item)) || (item.kind === 'raster' && item.table === 'rasters'))
+        checkDrawing(list, item as VectorItem, [], seen, p, at);
       if (item.kind !== 'tag') return;
       if ('end' in item) {
         if (open < 0)
