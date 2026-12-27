@@ -7,11 +7,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { contentType } from '@beltype/common/mime';
-import { launchBrowser } from './launch.ts';
+import { inPage } from './inPage.ts';
 
 import {
   KAPPA,
@@ -559,33 +555,12 @@ test('parseCssColor and blendName, the two little readers every node goes throug
   assert.equal(blendName('hard-light'), 'HardLight');
 });
 
-/** What `script`, an expression over the built module `from`, answers in a page: the browser converts the colours, so node cannot be asked. */
-async function inPage<T>(from: string, script: string): Promise<T> {
-  const dist = path.join(path.dirname(fileURLToPath(new URL('../package.json', import.meta.url))), 'dist');
-  const common = path.dirname(fileURLToPath(import.meta.resolve('@beltype/common/errors')));
-  const imports = Object.fromEntries(['errors', 'data-beltype', 'flags', 'mime'].map((m) => [`@beltype/common/${m}`, `/common/${m}.js`]));
-  const browser = await launchBrowser();
-  try {
-    const tab = await browser.newPage();
-    await tab.route('**/*', (route) => {
-      const { pathname } = new URL(route.request().url());
-      if (pathname === '/') return route.fulfill({ contentType: 'text/html', body: `<!doctype html><script type="importmap">${JSON.stringify({ imports })}</script><body></body>` });
-      const file = pathname.startsWith('/common/') ? path.join(common, pathname.slice(8)) : path.join(dist, pathname.slice(1));
-      return fs.existsSync(file) ? route.fulfill({ path: file, contentType: contentType(file) }) : route.fulfill({ status: 404 });
-    });
-    await tab.goto('http://caster.test/');
-    return await tab.evaluate(`import('/src/vectors/${from}.js').then((m) => (${script}))`) as T;
-  } finally {
-    await browser.close();
-  }
-}
-
 /** A colour in whole 255ths, which a comparison can be read in. */
 const in255 = ({ rgb, alpha }: { rgb: number[]; alpha: number }) => [...rgb.map((c) => Math.round(c * 255)), alpha];
 
 test('every colour notation the browser computes is read as sRGB, and the probe is gone', async () => {
   const colours = ['oklch(0.6 0.2 30 / 0.5)', 'lab(50 40 20)', 'color(srgb 1 0 0 / 0.5)', 'color(display-p3 1 0 0)', 'rgba(0, 0, 0, 0.5)'];
-  const { read, refused, left } = await inPage<{ read: { rgb: number[]; alpha: number }[]; refused: string; left: number }>('vector', `(() => {
+  const { read, refused, left } = await inPage<{ read: { rgb: number[]; alpha: number }[]; refused: string; left: number }>('vectors/vector', `(() => {
     const before = document.querySelectorAll('*').length;
     const read = ${JSON.stringify(colours)}.map((c) => m.parseCssColor(c));
     let refused = '';
@@ -598,7 +573,7 @@ test('every colour notation the browser computes is read as sRGB, and the probe 
 });
 
 test('a shadow and a radial gradient keep a colour written outside rgb()', async () => {
-  const { shadow, stops, two } = await inPage<{ shadow: { rgb: number[]; alpha: number }; stops: number; two: number }>('cssBoxes', `import('/src/vectors/vector.js').then(({ parseCssColor }) => {
+  const { shadow, stops, two } = await inPage<{ shadow: { rgb: number[]; alpha: number }; stops: number; two: number }>('vectors/cssBoxes', `import('/src/vectors/vector.js').then(({ parseCssColor }) => {
     const radial = (args) => m.cssGradient('radial-gradient(' + args + ')', { x: 0, y: 0, w: 100, h: 100 }, [1, 0, 0, 1, 0, 0]).shading.stops.length;
     return {
       shadow: parseCssColor(m.parseBoxShadow('oklch(0.6 0.2 30) 10px 10px 0px').color),
