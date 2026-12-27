@@ -55,9 +55,18 @@ export function outsideFlow(element: Element, container: Element, known: Map<Ele
   return answer;
 }
 
-/** Whether a client rectangle is inside R5's clip: it overlaps the page box and the cut, and inside a painted slice it belongs to the page that holds its top, so a line the wrapper's top divides is on one page and not two (*the slice wrapper's clip*, S69). */
-export function inClip(clip: NonNullable<RenderedText['clip']>, rect: DOMRect): boolean {
-  return rect.bottom > clip.top && rect.top < clip.bottom && (clip.sliceTop === undefined || rect.top >= clip.sliceTop - 0.01);
+/** The top of the line a text rectangle stands on. The letters' box is as tall as the font, and where that is more than the `line-height` it hangs over the line by half the difference on each side. */
+export function lineTop(top: number, height: number, element: Element): number {
+  // `normal` is not a number and changes nothing.
+  const lineHeight = Number.parseFloat((element.ownerDocument.defaultView ?? window).getComputedStyle(element).lineHeight);
+  // Blink rounds the half above the line up to a whole pixel: a box of 21 px on a line of 20 hangs 1 px over its head.
+  return top + (height > lineHeight ? Math.ceil((height - lineHeight) / 2 - 0.01) : 0);
+}
+
+/** Whether a client rectangle of `element`'s text is inside R5's clip: it overlaps the page box and its line begins above the cut, and inside a painted slice it belongs to the page that holds the top of its line, so a line the wrapper's top divides is on one page and not two (*the slice wrapper's clip*, S69). */
+export function inClip(clip: NonNullable<RenderedText['clip']>, rect: DOMRect, element: Element): boolean {
+  const top = lineTop(rect.top, rect.height, element);
+  return rect.bottom > clip.top && top < clip.bottom - 0.01 && (clip.sliceTop === undefined || top >= clip.sliceTop - 0.01);
 }
 
 /**
@@ -96,7 +105,7 @@ export function renderedTextNodes(strip: PageStrip, skip?: (node: Text) => boole
     const sliceTop = clip ? parent.closest('[data-beltype~="shell"]')?.getBoundingClientRect().top : undefined;
     range.selectNodeContents(text);
     const rects = [...range.getClientRects()];
-    if (!rects.some((rect) => rect.width > 0 && rect.height > 0 && (!clip || inClip(clip, rect)))) continue;
+    if (!rects.some((rect) => rect.width > 0 && rect.height > 0 && (!clip || inClip(clip, rect, parent)))) continue;
     out.push({ node: text, parent, page, clip: clip && sliceTop !== undefined ? { ...clip, sliceTop } : clip, rects });
   }
   return out;

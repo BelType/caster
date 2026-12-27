@@ -67,14 +67,14 @@ export function deriveIntervals(strip: PageStrip, { origin = (_, parent) => ({ s
       continue;
     }
     let raw = node.data;
-    if (clip && rects.some((r) => r.width > 0 && r.height > 0 && !inClip(clip, r))) {
+    if (clip && rects.some((r) => r.width > 0 && r.height > 0 && !inClip(clip, r, parent))) {
       note?.({ what: 'clipped', label: 'cut by the page clip', parent, node });
       let lo = -1;
       let hi = -1;
       for (let i = 0; i < node.data.length; i++) {
         range.setStart(node, i);
         range.setEnd(node, i + 1);
-        if ([...range.getClientRects()].some((r) => r.width > 0 && r.height > 0 && inClip(clip, r))) { if (lo < 0) lo = i; hi = i + 1; }
+        if ([...range.getClientRects()].some((r) => r.width > 0 && r.height > 0 && inClip(clip, r, parent))) { if (lo < 0) lo = i; hi = i + 1; }
       }
       raw = lo < 0 ? '' : node.data.slice(lo, hi);
     }
