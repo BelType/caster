@@ -2,7 +2,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as mupdf from 'mupdf';
+import { launchBrowser } from './launch.ts';
 import { cutAndPrint, SMALL_PAGE } from './cut.ts';
+import { SPELLED, spellCounter } from '../src/adapters/counterStyles.ts';
 
 import type { Printed } from './cut.ts';
 
@@ -35,4 +37,27 @@ test('the separator of counters() keeps its comma and its space', async () => {
 test('a line break in a quote mark is one', async () => {
   const printed = await cutAndPrint('<p><q>z</q></p>', SMALL_PAGE + String.raw`q { quotes: "\201C\A" "\201D"; white-space: pre; }`);
   assert.deepEqual(linesOf(printed), ['“', 'z”']);
+});
+
+test('every predefined style that is a list of symbols is spelled as Chromium paints it', async () => {
+  // The values the styles turn on, then enough to meet every symbol of every table.
+  const values = [...new Set([-10000, -1, 0, 1, 2, 9, 10, 26, 27, 100, 1066, 3999, 4000, 20000, ...Array.from({ length: 60 }, (_, i) => i + 1), ...Array.from({ length: 9 }, (_, i) => [(i + 1) * 100, (i + 1) * 1000, (i + 1) * 10000]).flat()])];
+  const cases = SPELLED.flatMap((style) => values.map((value) => ({ style, value })));
+  const browser = await launchBrowser();
+  try {
+    const page = await browser.newPage();
+    const rules = SPELLED.map((style) => `.${style}::before { content: "[" counter(c, ${style}) "]"; }`).join('');
+    await page.setContent(`<!doctype html><style>${rules}</style>${cases.map(({ style, value }) => `<p class="${style}" style="counter-reset: c ${value}"></p>`).join('')}`);
+    const cdp = await page.context().newCDPSession(page);
+    const { nodes } = await cdp.send('Accessibility.getFullAXTree') as { nodes: { nodeId: string, role?: { value: string }, name?: { value: string }, childIds?: string[] }[] };
+    const byId = new Map(nodes.map((node) => [node.nodeId, node]));
+    const textOf = (node: typeof nodes[number]): string => node.role?.value === 'StaticText' ? node.name!.value : (node.childIds ?? []).map((id) => byId.has(id) ? textOf(byId.get(id)!) : '').join('');
+    const painted = nodes.filter((node) => node.role?.value === 'paragraph').map(textOf);
+    assert.equal(painted.length, cases.length);
+    const wrong = cases.flatMap(({ style, value }, i) => painted[i] === `[${spellCounter(value, style)}]` ? [] : [`${style} ${value}: Chromium ${painted[i]}, spelled [${spellCounter(value, style)}]`]);
+    assert.deepEqual(wrong.slice(0, 20), []);
+    assert.equal(spellCounter(1, 'hebrew'), null);
+  } finally {
+    await browser.close();
+  }
 });
