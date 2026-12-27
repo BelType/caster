@@ -15,6 +15,7 @@
 import { CasterError } from '../errors.ts';
 import { domPathOf } from './textMeasure.ts';
 import { SUPPRESS_CLASS, resolveGenerated } from '../adapters/reify.ts';
+import { declaredStyles } from '../adapters/counterStyles.ts';
 
 import type { PageStrip } from '../adapters/strip.ts';
 
@@ -154,6 +155,7 @@ export function unmadeGeneratedText(strip: PageStrip): { element: Element; page:
   const container = strip.strip;
   const view = container.ownerDocument.defaultView ?? window;
   const out: { element: Element; page: number; pseudo: '::before'|'::after'; content: string; }[] = [];
+  const declared = declaredStyles(container.ownerDocument);
   for (const element of container.querySelectorAll('*')) {
     if (element.closest('script, style, template, .katex-mathml')) continue;
     const pageElement = strip.pageElementOf(element);
@@ -163,7 +165,7 @@ export function unmadeGeneratedText(strip: PageStrip): { element: Element; page:
       const content = view.getComputedStyle(element, pseudo).content;
       if (!content || content === 'none' || content === 'normal') continue;
       let text;
-      try { text = resolveGenerated(content, element, [], '', pseudo); } catch { text = content; }
+      try { text = resolveGenerated(content, element, [], '', pseudo, undefined, declared); } catch { text = content; }
       if (text !== '') out.push({ element, page: strip.pageElements.indexOf(pageElement), pseudo, content });
     }
   }

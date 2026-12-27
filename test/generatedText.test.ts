@@ -61,3 +61,23 @@ test('every predefined style that is a list of symbols is spelled as Chromium pa
     await browser.close();
   }
 });
+
+const HEAD = SMALL_PAGE + '@font-face { font-family: M; src: url("/fixtures/specimen/fonts/JetBrainsMono-Regular.ttf"); } html { font-family: F, M; } h2 { font: inherit; counter-increment: s; } body { counter-reset: s 1; }';
+const counted = (style: string, css = '') => cutAndPrint('<h2>Head</h2>', `${HEAD} h2::before { content: counter(s, ${style}) " "; } ${css}`);
+
+test('counter() prints in the style it names, in the flow and in a margin box', async () => {
+  const printed = await counted('lower-greek', '@page { @bottom-center { content: counter(page, lower-greek); } }');
+  assert.deepEqual(linesOf(printed), ['β Head', 'α']);
+});
+
+test('a style the printer cannot spell is refused by name', async () => {
+  const rule = (name: string) => `@counter-style ${name} { system: cyclic; symbols: "*"; }`;
+  for (const [style, css] of [['hebrew', ''], ['mine', rule('mine')], ['lower-greek', rule('lower-greek')], ['mine', `@media print, screen { ${rule('mine')} }`]] as const) {
+    const printed = await counted(style, css);
+    assert.match(printed.refused ?? 'printed', new RegExp(`the counter style "${style}" on h2::before is one this printer cannot spell`), css || style);
+  }
+});
+
+test('a name nobody declares prints in decimal', async () => {
+  assert.deepEqual(linesOf(await counted('nosuch')), ['2 Head']);
+});

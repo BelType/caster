@@ -19,6 +19,7 @@ import { ARTIFACT_ATTRIBUTE } from '../walk/structure.ts';
 import { backgroundTile, functionCall, gradientTile, splitTopLevel } from '../vectors/cssBoxes.ts';
 import { lengthPercentage, shapeTokens } from '../vectors/pathData.ts';
 import { TABLE_REPEAT_ATTRIBUTE } from '../walk/tableModel.ts';
+import { declaredStyles, type DeclaredStyles } from './counterStyles.ts';
 import { deriveIntervals } from './intervals.ts';
 import { GENERATED_CLASS, pairsOf, reify, resolveGenerated } from './reify.ts';
 
@@ -94,7 +95,8 @@ export function adaptCicero(doc: Document, { note }: { note?: (note: DerivationN
   };
 
   // Every margin cell's generated text, read on every page before any page is lifted: a lift writes to the document, and a read after a write makes the browser restyle it first (see `marginTextsOf`).
-  const marginTexts = pageElements.map((element, index) => marginTextsOf(element, index));
+  const declared = declaredStyles(strip.ownerDocument);
+  const marginTexts = pageElements.map((element, index) => marginTextsOf(element, index, declared));
 
   pageElements.forEach((element, index) => {
     // R3: the elements on page N, in flow order, are the root slot's assigned nodes. Never `<beltype-root>`'s light DOM directly — unassigned originals live there (a composed block's source, a fixed box's source) and are not rendered.
@@ -558,7 +560,7 @@ export type MarginText = { cell: HTMLElement, which: '::before'|'::after', text:
  * @param page - The `<beltype-page>` host.
  * @param index - The page's index, for the refusal.
  */
-function marginTextsOf(page: HTMLElement, index: number): MarginText[] {
+function marginTextsOf(page: HTMLElement, index: number, declared: DeclaredStyles): MarginText[] {
   const view = (page.ownerDocument.defaultView as Window);
   const shadow = page.shadowRoot;
   if (!shadow) return [];
@@ -569,7 +571,7 @@ function marginTextsOf(page: HTMLElement, index: number): MarginText[] {
     for (const which of (['::before', '::after'] as const)) {
       const content = view.getComputedStyle(cell, which).content;
       if (!content || content === 'none' || content === 'normal') continue;
-      const text = resolveGenerated(content, cell, scopes, `page ${index + 1} ${cell.dataset.box ?? ''} margin box`, which);
+      const text = resolveGenerated(content, cell, scopes, `page ${index + 1} ${cell.dataset.box ?? ''} margin box`, which, undefined, declared);
       if (text.trim() !== '') texts.push({ cell, which, text });
     }
   }
@@ -580,7 +582,7 @@ function marginTextsOf(page: HTMLElement, index: number): MarginText[] {
  * The margins, lifted into the one spelling the walk reads (*the margins are lifted into the light DOM*, S57).
  *
  * @remarks
- * Cicero delivers a margin box's content two ways. Since *the page carries its conditions* (`engine-cicero`, 2026-10-21) a folio, a literal and a named string are the cell's `::before` (and `::after`, where a running element splits the value), its `content` transliterated into the page's shadow sheet and spelled by the browser against the counters the page host resets and the string properties it sets — inside the page's shadow, which the walk never enters (*the folio is in the file under Paged.js, not under Cicero*, S53), and painted by no text node at all. An `element()` part is a clone of the author's running element, slotted into the cell through a forwarding slot, and it is light DOM already. The second spelling is the one everything downstream can read, so the first is brought to it, in two steps. The pseudo-element is made a text node of the cell, its `content` resolved by reification's own `resolveGenerated` against the computed `counter-reset` of the host (the page's own two) and of the cell (the author's counters at the page's start), every `var()` already substituted in the computed value, and the page's two pseudo-elements on every cell are suppressed by one rule in its shadow; then each text node in a cell becomes a `<span>` appended to the strip's light DOM and slotted back into the same place through the same two-slot chain the engine builds for a running element. The span inherits from the cell in the flattened tree, so it is laid out in the cell's own font at the cell's own position, and the page does not move. A counter in an author's own `@counter-style` is spelled in decimal here, `resolveGenerated`'s own limit.
+ * Cicero delivers a margin box's content two ways. Since *the page carries its conditions* (`engine-cicero`, 2026-10-21) a folio, a literal and a named string are the cell's `::before` (and `::after`, where a running element splits the value), its `content` transliterated into the page's shadow sheet and spelled by the browser against the counters the page host resets and the string properties it sets — inside the page's shadow, which the walk never enters (*the folio is in the file under Paged.js, not under Cicero*, S53), and painted by no text node at all. An `element()` part is a clone of the author's running element, slotted into the cell through a forwarding slot, and it is light DOM already. The second spelling is the one everything downstream can read, so the first is brought to it, in two steps. The pseudo-element is made a text node of the cell, its `content` resolved by reification's own `resolveGenerated` against the computed `counter-reset` of the host (the page's own two) and of the cell (the author's counters at the page's start), every `var()` already substituted in the computed value, and the page's two pseudo-elements on every cell are suppressed by one rule in its shadow; then each text node in a cell becomes a `<span>` appended to the strip's light DOM and slotted back into the same place through the same two-slot chain the engine builds for a running element. The span inherits from the cell in the flattened tree, so it is laid out in the cell's own font at the cell's own position, and the page does not move. A counter in an author's own `@counter-style` is refused by `resolveGenerated`, as anywhere.
  *
  * Every element that ends up in a cell is then stamped with the walk's artifact attribute, header or footer by R6's row rule. That keeps margin content out of the structure tree — a running head is pagination, not prose — and it is what the walk already knows how to ink: a stamped element's text is measured, and an `<img>` inside it is placed as the artifact's own XObject.
  *
