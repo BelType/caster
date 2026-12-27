@@ -105,3 +105,15 @@ test('text inside a <clipPath> clips the shape to its letters', async () => {
   assert.ok(share > 0.05 && share < 0.5, `the shape is clipped to the letters (${share.toFixed(3)} of the box is ink)`);
   assert.doesNotMatch(doc.loadPage(0).toStructuredText('preserve-whitespace').asText(), /ROMA/, 'the clip path\'s word is paint, not text');
 });
+
+test('a shape under a mask keeps it when its fill is a translucent gradient', async () => {
+  const doc = await printCase(svg(
+    '<linearGradient id="g"><stop offset="0" stop-color="#00f" stop-opacity="0.5"/><stop offset="1" stop-color="#00f"/></linearGradient><mask id="m"><rect width="100" height="80" fill="#fff"/></mask>',
+    '<rect width="200" height="80" fill="url(#g)" mask="url(#m)"/>',
+  ) + '<p>A word, so the face is loaded.</p>');
+  const pixmap = doc.loadPage(0).toPixmap(mupdf.Matrix.identity, mupdf.ColorSpace.DeviceGray, false, true);
+  const gray = (x: number, y: number) => pixmap.getPixels()[y * pixmap.getWidth() + x];
+  // The drawing is 225 by 90 pt: the mask shows its left half.
+  assert.ok(gray(170, 45) > 250, `the masked half is white (${gray(170, 45)})`);
+  assert.ok(gray(55, 45) < 230, `the shown half is painted (${gray(55, 45)})`);
+});
