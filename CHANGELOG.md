@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+**Some documents that printed until now are refused by name**: a counter in Hebrew, Armenian, Chinese, Korean or Ethiopic numerals or in a style the author declares, which printed decimal; a word that mixes right-to-left letters with digits or left-to-right letters; a word the cut leaves on no page. Each printed something else than the page shows.
+
+**What the page shows is what the file says** (specs/002-true-reading, DESIGN.md S114).
+
+- **Generated text prints the characters written**: line breaks, tabs, quotes, backslashes and the separator of `counters()`.
+- **A counter prints in the numerals its style names**, and shows the number the page shows: in a running footer, in a list the page cuts, after a `::before` or an `::after` that counts. A text that reads `counter(page)` or `counters(page)`, and any counter in a running or fixed box, waits for the pages.
+- **A word over several pages is one word, and a `<br>` ends a word.** Twenty short lines over three pages were refused.
+- **Lines a box hides by its `overflow` are not in the file**, nor are their links and bookmarks. A box hides only what it contains.
+- **A box cut by the page edge prints wherever it stands**: a `<div>` of `<div>`s, an `inline-block` in a line, a floated picture. Its words are counted once, and a later part that differs is refused by its first differing word.
+- **A `rowspan` ends with its row group**, where a longer one threw a bare `TypeError`; `rowspan="0"` runs to the end of the group.
+- **A `<div>` in a `<dl>` is read through**, where its terms were refused.
+- **A link into a divided block lands on its target**, and a link the cut divides works on every page it crosses, under one element.
+- **An author's own class `marker` in a list item no longer takes the place of the item's number**, and a page that begins inside an `<i>` or an `<a>` gets no first letter the author did not style.
+- **The reading order follows the pages**, and the report counts the pages of the file, the appended documents' included.
+
+**What the browser painted is what the file paints** (specs/003-painted-as-shown).
+
+- **A colour in any notation prints as itself**: `oklch()`, `oklab()`, `lab()`, `lch()`, `color()`, `color-mix()`, in text, rules, boxes, gradients, shadows, drawings and page grounds. In text they came out almost black.
+- **Words in a drawing take their own `fill` and `fill-opacity`.** An outlined word with no fill is painted in the colour of its stroke.
+- **A family split by `unicode-range` is one composite face**: each letter prints in its own file, and a family declared twice takes the last declaration. A run in a fallback face stands on the line's baseline.
+- **Capitals and letter forms follow `lang`**: Turkish, Azeri, Lithuanian and Greek capitals, and a face's `locl` forms.
+- **A hidden picture is not painted** and has no `Figure`.
+- **A shape keeps its mask when its fill is a translucent gradient.**
+- **What is read and not painted is named in the report's `deferred`**: `text-shadow`, `-webkit-text-stroke`, `font-size-adjust`, a stroke and a `url()` fill on a drawing's words.
+- **A second print in one page measures its own fonts**, where it kept the first one's.
+- **The list's build time grows with the document and not with its square**: 13 s to 0.25 s on a synthetic document of 700 pages.
+
+**The list and its writers.**
+
 - **Two appended documents with a parent field of one full name are refused** (specs/004-list-contract). Only end fields were compared, so two top-level fields of one name reached the file when their end fields differed. The sentence is the one a shared end field gets, and the report's count of fields is unchanged.
 - **A list no writer could write is refused by name** (specs/004-list-contract). `validateList` passed segment or glyph arrays that disagree, a face with no units per em, a form that is not held or is drawn inside itself, a nested raster that is not held, and a facsimile with no file. forme says the same sentence for each. Every committed list passes.
 - **An answer from the shared writer worker reaches only the request that asked for it** (specs/004-list-contract). The page took the next message on the port as its answer, so after a time-out the next print could receive the last one's file. Each request now brings its own port.
