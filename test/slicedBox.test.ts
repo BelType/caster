@@ -42,7 +42,7 @@ const SLICED: [string, string, string[]][] = [
   ['holding a link', `<p>before ${tall('<a href="https://example.org/">inside</a>')} after</p>`, ['before', 'inside', 'after']],
   ['after a list marker', `<ul><li>a ${tall(words(14).join('<br>'), '')} b</li></ul>`, [...words(14), 'a', 'b(?![a-z])']],
 ];
-for (const [name, body, expected] of SLICED) test(`a sliced inline-block in a line, ${name}, prints every word once`, { todo: 'next Cicero' }, async () => {
+for (const [name, body, expected] of SLICED) test(`a sliced inline-block in a line, ${name}, prints every word once`, { todo: name.includes('glued') ? 'Cicero cuts the letters glued to a box taller than the page, so the print is refused' : 'next Cicero' }, async () => {
   once(await cutAndPrint(body, SMALL_PAGE), expected);
 });
 
