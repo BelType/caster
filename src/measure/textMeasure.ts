@@ -1189,6 +1189,8 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
     // Images are placed in the same pass and for the same reason: `placeImage` sets the element's transform to none for the length of one measurement, and a rectangle read while a probe was in the document would be the odd one out.
     const images: MeasuredImage[] = [];
     imageRequests.forEach((request, index) => {
+        // A picture that is not shown puts no ink on the page and has no `Figure` (spec 003, requirement 16): the question the text walk asks, so a `visibility: visible` child of a hidden box still prints.
+        if (!request.element.checkVisibility({ visibilityProperty: true })) return;
         // E10 (`coordinates-and-pages.md`): the element's own transform was captured before the pass neutralised it, and the chain is what its ancestors add to it.
         const parentChain = request.element.parentElement ? chains?.chainOf(request.element.parentElement) : null;
         const placement = placeImage(request.element, containerRect, {

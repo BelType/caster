@@ -1,0 +1,6 @@
+<!-- *A picture the browser does not show is not painted* (spec 003, requirement 16): a hidden `<img>`, a hidden `<canvas>`, and an `<img>` shown again inside a hidden box, which alone prints. `test/pictures.test.ts` prints it. -->
+<p>Words.</p>
+<p><img src="/fixtures/images/tile.png" width="40" height="40" alt="hidden img" style="visibility: hidden"></p>
+<p><canvas id="c" width="40" height="40" aria-label="hidden canvas" style="visibility: hidden"></canvas></p>
+<div style="visibility: hidden"><p><img src="/fixtures/images/tile.png" width="40" height="40" alt="shown again" style="visibility: visible"></p></div>
+<script>document.getElementById('c').getContext('2d').fillRect(0, 0, 40, 40);</script>
