@@ -431,17 +431,31 @@ export function verifyPartitions(pages: StripPage[], strip: CiceroRoot) {
     for (const w of all) owed.set(w, (owed.get(w) ?? 0) + 1);
     const lists = [source, ...clones].map(joinedWords);
     for (const words of lists) for (const w of words) owed.set(w, (owed.get(w) ?? 0) - 1);
-    // A word divided at the cut is one word (*a word divided at the cut is one word*, S70). Since *a line inside a word is a break point* the engine may end a fragment inside a word, and since *the hyphen is written at the cut* the fragment's half then carries the hyphenation character the browser drew. The two halves, over-printed as words the block never held, are folded back into the one word the block owes — read with and without the head's last character, because the hyphen is ink the engine wrote and not the author's letter.
-    for (let i = 0; i + 1 < lists.length; i++) {
-      const a = lists[i], b = lists[i + 1];
-      if (!a.length || !b.length) continue;
-      const head = a[a.length - 1], tail = b[0];
-      if ((owed.get(head) ?? 0) >= 0 || (owed.get(tail) ?? 0) >= 0) continue;
-      const joined = [head + tail, head.slice(0, -1) + tail].find((w) => (owed.get(w) ?? 0) > 0);
-      if (!joined) continue;
-      owed.set(head, owed.get(head) + 1);
-      owed.set(tail, owed.get(tail) + 1);
-      owed.set(joined, owed.get(joined) - 1);
+    // A word divided at the cut is one word (*a word divided at the cut is one word*, S70). Since *a line inside a word is a break point* the engine may end a fragment inside a word, and since *the hyphen is written at the cut* the fragment's half then carries the hyphenation character the browser drew. The halves, over-printed as words the block never held, are folded back into the one word the block owes. A word can take more than two pages, so a fragment that holds one word only passes it on to the next, and a page with only a picture holds none.
+    const worded = lists.filter((words) => words.length);
+    const over = (word: string) => (owed.get(word) ?? 0) < 0;
+    for (let i = 0; i + 1 < worded.length; i++) {
+      const head = worded[i]!.at(-1)!;
+      if (!over(head)) continue;
+      const parts = [head];
+      let joins = new Set([head]);
+      for (let j = i + 1; j < worded.length && joins.size; j++) {
+        const tail = worded[j]![0]!;
+        if (!over(tail)) break;
+        parts.push(tail);
+        // Read with and without the last character of the part before, because the hyphen is ink the engine wrote and not the author's letter.
+        joins = new Set([...joins].flatMap((join) => [join + tail, join.slice(0, -1) + tail]));
+        const missing = [...owed].filter(([, n]) => n > 0).map(([w]) => w);
+        const joined = [...joins].find((join) => (owed.get(join) ?? 0) > 0);
+        if (joined) {
+          for (const part of parts) owed.set(part, owed.get(part) + 1);
+          owed.set(joined, owed.get(joined) - 1);
+          break;
+        }
+        // Dropped as soon as no missing word begins with it, or a word over many pages would double the tries at each one.
+        joins = new Set([...joins].filter((join) => missing.some((word) => word.startsWith(join.slice(0, -1)))));
+        if (worded[j]!.length > 1) break;
+      }
     }
     const twice = [...owed].filter(([, n]) => n < 0).map(([w]) => w);
     const nowhere = [...owed].filter(([, n]) => n > 0).map(([w]) => w);
@@ -488,6 +502,8 @@ export function joinedWords(root: Element): string[] {
         if ((child as Element).classList.contains(GENERATED_CLASS) || (child as Element).getAttribute(GENERATED_ATTRIBUTE) === 'marker') continue;
         // A fixed box or a running element is in the original and in no flow fragment, because the engine's word space never held it; its words are the per-page copies', checked where they are printed (`isCopiedPerPage`, 2026-11-08).
         if (isCopiedPerPage(child as Element)) continue;
+        // A `<br>` ends a word. One the Compositor wrote inside a word (`break`) does not.
+        if ((child as Element).localName === 'br' && !hasWordOn((child as Element), 'break')) open = false;
         const inline = joins((child as Element));
         if (!inline) open = false;
         walk(child);
