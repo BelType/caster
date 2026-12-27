@@ -645,14 +645,21 @@ function rawSegments(p: HTMLElement, blockSet?: Set<Element>): RawSegment[] {
  * @param wordStart - Whether this string begins a `\S+` run — what CSS means by a word for `capitalize`.
  * @throws {CasterError} A `text-transform` other than `none`, `uppercase`, `lowercase` or `capitalize`.
  */
-function transformCase(text: string, style: CSSStyleDeclaration, domPath: string, wordStart: boolean): string {
+function transformCase(text: string, style: CSSStyleDeclaration, domPath: string, wordStart: boolean, language: string | undefined): string {
     const transform = style.textTransform;
     if (transform === 'none' || !transform) return text;
-    if (transform === 'uppercase') return text.toUpperCase();
-    if (transform === 'lowercase') return text.toLowerCase();
+    // CSS Text 3 §2.1.1: the four languages with case rules of their own. Only their primary subtag reaches the locale calls, so an invalid tag cannot throw and every other document takes the plain call.
+    const locale = /^(?:az|el|lt|tr)(?=$|-)/i.exec(language ?? '')?.[0];
+    const upper = (s: string) => (locale ? s.toLocaleUpperCase(locale) : s.toUpperCase());
+    if (transform === 'uppercase') return upper(text);
+    if (transform === 'lowercase') return locale ? text.toLocaleLowerCase(locale) : text.toLowerCase();
     // The first letter, not the first character: CSS Text 3 §2.1.1 titlecases the first typographic letter unit of each word, and a word beginning with an apostrophe or an opening bracket still has one. Anchoring on `\p{Alphabetic}` alone left `'hello` and `(hello` untouched.
-    if (transform === 'capitalize') return wordStart ? text.replace(/^\P{Alphabetic}*\p{Alphabetic}/u, (c) => c.toUpperCase()) : text;
+    if (transform === 'capitalize') return wordStart ? text.replace(/^\P{Alphabetic}*\p{Alphabetic}/u, upper) : text;
     throw new CasterError(`caster: text-transform: ${transform} on ${domPath} is not one this printer can apply. It transforms at layout, so the shaped string would be the untransformed one and the page would show the wrong letters at the right widths.`, { element: domPath });
+}
+/** The language the nearest `lang` names, which the browser shapes and cases by (spec 003, requirement 9). */
+export function languageOf(element: Element): string | undefined {
+    return element.closest('[lang]')?.getAttribute('lang') || undefined;
 }
 /** Rects of [start, end) in one text node, with the empty ones dropped. */
 function rectsOf(node: Text, start: number, end: number): DOMRect[] {
@@ -1068,6 +1075,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                 const owner = ownerOf(parent);
                 const declaredColor = options.colorOf?.(parent);
                 const declaredDecoration = options.decorationOf?.(parent);
+                const language = languageOf(parent);
                 const request = requestFor(parent);
                 const family = familyOf(parent, request);
                 const primary = matchFace(table, family, request);
@@ -1075,7 +1083,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                     throw new CasterError(`caster: no face in ${family} matched ${JSON.stringify(request)}`);
                 const primaryCoords = coordsOf(parent, primary.face);
                 // E12A (`images.md`): a word may contain a cluster no font program can show. Without the option the word is one part and the loop below is that of E3 (`text-emission.md`) exactly; with it the word is split into the runs the shaper can carry and the clusters that become pictures, and the two are measured separately because they are measured against different things.
-                const wordText = transformCase(item.node.data.slice(item.start, item.end), style, pathOf(parent), true);
+                const wordText = transformCase(item.node.data.slice(item.start, item.end), style, pathOf(parent), true, language);
                 const rasterParts = options.emoji
                     ? splitForRaster(wordText, item.start)
                     : [{ start: item.start, end: item.end, emoji: false, text: wordText }];
@@ -1135,7 +1143,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                         ? [{ start: part.start, end: part.end, rect: rects[0], hyphen: false }]
                         : splitByRect(item.node, part.start, part.end);
                     pieces.forEach((piece, pieceIndex) => {
-                        const word = transformCase(item.node.data.slice(piece.start, piece.end), style, pathOf(parent), piece.start === item.start);
+                        const word = transformCase(item.node.data.slice(piece.start, piece.end), style, pathOf(parent), piece.start === item.start, language);
                         // Where Blink hyphenated, the piece draws its hyphenation character after the word, and the text it stands for is a soft hyphen, so a reader's extraction rejoins the word (PDF 2.0 §14.8.2.2.3).
                         const hyphen = piece.hyphen ? hyphenateCharacterOf(parent) : '';
                         const text = hyphen.length === 1 ? word + '\u00AD' : word + hyphen;
@@ -1149,9 +1157,9 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                         if (hyphen)
                             hyphenated.add(segments.length);
                         neutralHeightPx.push(local?.hPx ?? piece.rect.height);
-                        let shaped = shapeWord(match.face.url, word + hyphen, sizePx, features, undefined, shaperVariations(coords));
+                        let shaped = shapeWord(match.face.url, word + hyphen, sizePx, features, language, shaperVariations(coords));
                         if (hyphen === '\u2010' && shaped.gids[shaped.gids.length - 1] === 0)
-                            shaped = shapeWord(match.face.url, word + '-', sizePx, features, undefined, shaperVariations(coords));
+                            shaped = shapeWord(match.face.url, word + '-', sizePx, features, language, shaperVariations(coords));
                         const upem = upemOf(match.face.url);
                         // The baseline is the line's, which the browser took from the element's first available font; a fallback run stands on it too (spec 003, requirement 11). The whole list, so the canvas answers for that font.
                         const fontString = `${style.fontStyle} ${style.fontWeight} ${sizePx}px ${style.fontFamily}`;
@@ -1600,7 +1608,7 @@ function measureSvgText(request: SvgTextRequest, ctx: { claimed: Set<Text>; cont
         const [endX] = apply(placed, last.x, last.y + shift);
         noteUnpainted(paint, request.domPath, ctx.note);
         refuseMissingSmallCaps(match.face, features, match2.text, { element: request.domPath });
-        const shaped = shapeWord(match.face.url, match2.text, sizePx, features, undefined, shaperVariations(coords));
+        const shaped = shapeWord(match.face.url, match2.text, sizePx, features, languageOf(owners[start] ?? element), shaperVariations(coords));
         ctx.segments.push({
             index: ctx.segments.length,
             paragraph,
