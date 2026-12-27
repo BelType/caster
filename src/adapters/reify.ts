@@ -15,9 +15,9 @@
  *
  * 3. **A pseudo that reads a value the engine has not delivered yet waits** (*a pseudo that reads a value the engine delivers is made real after the run*, DESIGN.md S79). Cicero rewrites `target-counter()`, `target-counters()` and `target-text()` into `var(--beltype-read-…, "")` and delivers the values while it runs, so before the run `getComputedStyle` answers the fallback: `"Figura " target-counter(…)` reads `"Figura "` and a lone `target-counter(…)` reads nothing, and a span frozen from either shows the screen's words with the screen's number missing. `reify(doc, { defer: true })` — the first moment's call — leaves such a pseudo native; the second moment, after the run, takes it with the values in. A pseudo is known to read one by asking the browser: every `--beltype-read-*` name the sheets mention is set to a sentinel on the element, and a pseudo whose computed `content` moves has no value of its own yet.
  *
- * The page's own two counters wait as well. `counter(page)` and `counter(pages)` have no value before the cut, so a span frozen from either says 0 on every page: a running footer "Pagina 2 di 3" printed "Pagina 0 di 0" (the tester's administrative documents, 2026-11-03). Such a pseudo is known by its `content` alone, which `getComputedStyle` answers in specified form. After the run, the walk follows the light tree, and Cicero resets the two on the page host in the root's shadow while a running element's copy and a fragment stand in the light DOM, slotted into the page; so a `page` or `pages` counter the walk has no scope for is looked for up the flat tree, on the first element that resets it ({@link flatTreeReset}).
+ * The page's own two counters wait as well, and so does any counter inside a running or fixed box, which the engine copies to many pages ({@link waitsForPage}; list markers included). `counter(page)` and `counter(pages)` have no value before the cut, so a span frozen from either says 0 on every page: a running footer "Pagina 2 di 3" printed "Pagina 0 di 0" (the tester's administrative documents, 2026-11-03). Such a pseudo is known by its `content` alone, which `getComputedStyle` answers in specified form. After the run, the walk follows the flat tree, as the browser counts: Cicero resets the two on the page host in the root's shadow, and a running element's copy and a fragment are slotted into the page.
  *
- * 4. **Idempotent.** An element already carrying a reified span (a `.marker` or `.caster-generated` child) or the suppress class reifies nothing twice, and a reified list item is `display: block` and so no longer a list item; a second call over a prepared document answers with empty `markers` and `generated`. This is what a second moment costs: nothing. The second moment makes nothing real in an element the pages show nowhere, so a page kept between prints, prepared and cut again, copies no number frozen by the cut before (2026-11-08).
+ * 4. **Idempotent.** An element already carrying a reified span (a `.marker` or `.caster-generated` child) or the suppress class reifies nothing twice, and a reified list item is `display: block` (by the class {@link BLOCK_CLASS}) and so no longer a list item; a second call over a prepared document answers with empty `markers` and `generated`. This is what a second moment costs: nothing. The second moment makes nothing real in an element the pages show nowhere, so a page kept between prints, prepared and cut again, copies no number frozen by the cut before (2026-11-08).
  *
  * @packageDocumentation
  */
@@ -29,6 +29,7 @@ import { stylesMention } from '../colour/colorHints.ts';
 import { paintsDecoration } from '../vectors/cssBoxes.ts';
 import { ASCENT_ATTRIBUTE, SHAPE_ATTRIBUTE, SHAPE_MARKERS, markerBox } from '../vectors/listMarkers.ts';
 import { BASIC_QUOTES, QUOTE_MARKS } from './quoteMarks.ts';
+import { ALGORITHMIC, declaredStyles, spellCounter, type DeclaredStyles } from './counterStyles.ts';
 
 /** The class the guide's engine contract names, and `walk/structure.js`'s `LI` and `FENote` branches look for. */
 export const MARKER_CLASS = 'marker';
@@ -51,6 +52,14 @@ const FIRST_LETTER_SIGNS = ['font-size', 'font-family', 'font-weight', 'font-sty
 const FIRST_LETTER_INITIALS: [string, string][] = [['float', 'none'], ['vertical-align', 'baseline'], ['background-color', 'rgba(0, 0, 0, 0)'], ['text-decoration-line', 'none']];
 const letterStyled = (letter: CSSStyleDeclaration, block: CSSStyleDeclaration) => FIRST_LETTER_SIGNS.some((property) => letter.getPropertyValue(property) !== block.getPropertyValue(property)) || FIRST_LETTER_INITIALS.some(([property, initial]) => letter.getPropertyValue(property) !== initial);
 
+/**
+ * The class that takes the browser's own marker off a list item, `display: block`.
+ *
+ * @remarks
+ * A class and not an inline style: Cicero hides the items of other pages that it keeps in a fragment by a rule with `!important` in a layer, and nothing in a sheet outranks an inline `!important`. The rule here stands in no layer, so Cicero's outranks it.
+ */
+const BLOCK_CLASS = 'caster-block';
+
 /** The id of the one `<style>` that holds the suppress rules. */
 const SUPPRESS_ID = 'caster-generated-style';
 
@@ -58,9 +67,9 @@ const SUPPRESS_ID = 'caster-generated-style';
  * Properties never copied off a pseudo-element onto the span that replaces it.
  *
  * @remarks
- * `content` is what we are removing, and the counter operations were performed by the walk, not left for the span to repeat. `float`, `position` and the offsets are copied: a pseudo hung by `float: left` or `position: absolute` takes no room in its line, and a span that lost the property that hung it became a block of its own above the clause text (the delibera, 2026-11-02). A pseudo that was in the flow carries `static`, `none` and `auto` for them, which is what the span would have had anyway.
+ * `content` is what we are removing. The counter operations are copied: the suppressed pseudo counts no longer, so the span raises the counters for the browser, the engine and a later walk, which applies them without entering the span. `float`, `position` and the offsets are copied: a pseudo hung by `float: left` or `position: absolute` takes no room in its line, and a span that lost the property that hung it became a block of its own above the clause text (the delibera, 2026-11-02). A pseudo that was in the flow carries `static`, `none` and `auto` for them, which is what the span would have had anyway.
  */
-const NOT_COPIED = new Set(['content', 'counter-reset', 'counter-increment', 'counter-set']);
+const NOT_COPIED = new Set(['content']);
 
 /**
  * A pseudo's computed style, written on the span that replaces it.
@@ -108,7 +117,7 @@ export type Reification = {
   markers: ReifiedMarker[];
   generated: { element: string, pseudo: string, text: string }[];
   warnings: string[];
-  /** The pseudos left native because they read a value the engine has not delivered, as `element::pseudo`. */
+  /** The pseudos and markers left native because they read a value the engine has not delivered, as `element::pseudo`. */
   deferred: string[];
 };
 
@@ -131,7 +140,7 @@ export function reify(doc: Document, { defer = false }: { defer?: boolean; } = {
   if (!doc.getElementById(SUPPRESS_ID)) {
     const style = doc.createElement('style');
     style.id = SUPPRESS_ID;
-    style.textContent = `.${SUPPRESS_CLASS.before}::before { content: none !important; }\n.${SUPPRESS_CLASS.after}::after { content: none !important; }\n.${FIRST_LETTER_CLASS.block}::first-letter { all: unset !important; }`;
+    style.textContent = `.${SUPPRESS_CLASS.before}::before { content: none !important; }\n.${SUPPRESS_CLASS.after}::after { content: none !important; }\n.${FIRST_LETTER_CLASS.block}::first-letter { all: unset !important; }\n.${BLOCK_CLASS} { display: block !important; }`;
     doc.head.append(style);
   }
 
@@ -141,6 +150,7 @@ export function reify(doc: Document, { defer = false }: { defer?: boolean; } = {
   // A missed one is refused and never lost: the census of generated text still asks every element, after the measurement. `q` is the one element the user-agent sheet gives them to, which `test/reifyHosts.test.ts` pins. Measured 2026-11-07 on the bolletta: about 5 ms of a 61-day bill's prepare and print, 3 ms of a 30-day bill's (codeberg.org/BelType/cli issue 2).
   const pseudos = namedHosts(doc, 'before|after', 'q');
   const writes: (() => void)[] = [];
+  const declared = declaredStyles(doc);
   const scopes: Scope[] = [];
   // A reification after the first one finds the earlier quote marks already spans, and their depth gone with the pseudos that counted it.
   const quotes: QuoteState = { depths: new Map(), made: false };
@@ -186,31 +196,35 @@ export function reify(doc: Document, { defer = false }: { defer?: boolean; } = {
   /** An element's marker, its `::before` and its first letter: what stands before its children. */
   const open = (element: Element, style: CSSStyleDeclaration, depth: number) => {
     // `::marker` is the item's first box, so it goes first; then `::before`, then the children. The element's own counters have moved before any of the three reads them.
-    const marker = style.display === 'list-item' ? markerSpan(view, (element as HTMLElement), style, scopes, ordinalOf, out, writes, quotes) : null;
-    const before = mayHold(pseudos, element) ? pseudoSpan(view, element, '::before', scopes, apply, depth + 1, out, reads, writes, quotes) : null;
+    const marker = style.display === 'list-item' ? markerSpan(view, (element as HTMLElement), style, scopes, ordinalOf, out, reads !== null, writes, quotes, declared) : null;
+    const before = mayHold(pseudos, element) ? pseudoSpan(view, element, '::before', scopes, apply, depth + 1, out, reads, writes, quotes, declared) : null;
     if (before) writes.push(() => element.insertBefore(before, element.firstChild));
     if (marker) writes.push(() => element.insertBefore(marker, element.firstChild));
     // A `::before` or a marker would hold the first letter, and stays its own; the letter is taken where the block's own text holds it.
     if (!before && !marker && mayHold(letters, element)) firstLetterSpan(view, element, style, writes);
   };
   const close = (element: Element, depth: number) => {
-    const after = mayHold(pseudos, element) ? pseudoSpan(view, element, '::after', scopes, apply, depth + 1, out, reads, writes, quotes) : null;
+    const after = mayHold(pseudos, element) ? pseudoSpan(view, element, '::after', scopes, apply, depth + 1, out, reads, writes, quotes, declared) : null;
     if (after) writes.push(() => element.append(after));
   };
-  /** One element: its counters, its marker and `::before`, its children, its `::after`, then the scopes it closes. */
+  /** One element: its counters, its marker and `::before`, its children, its `::after`, then the scopes it closes. The tree is the flat tree, which is the one the browser counts over. */
   const walk = (element: Element, depth: number) => {
     const style = view.getComputedStyle(element);
     // `display: none` generates no box, so it generates no pseudo-element and its counter operations do not happen (CSS Lists 3 §4.4) — and an element a paginator has emptied and hidden is one whose words the engine has already taken back, so a span written into it would be a word the block never held (*a pseudo that reads a value the engine delivers is made real after the run*, DESIGN.md S79).
     if (style.display === 'none') return;
     apply(style, depth, element);
-    open(element, style, depth);
-    for (const child of [...element.children]) {
-      if (child.classList.contains(GENERATED_CLASS) || child.classList.contains(MARKER_CLASS)) continue;
-      walk(child, depth + 1);
+    // No span is made inside a shadow tree, because the suppressing sheet does not reach it; its counters move all the same.
+    const lit = element.getRootNode() === doc;
+    if (lit) open(element, style, depth);
+    for (const child of flatChildren(element)) {
+      if (child.classList.contains(GENERATED_CLASS) || child.classList.contains(MARKER_CLASS)) apply(view.getComputedStyle(child), depth + 1);
+      else walk(child, depth + 1);
     }
-    close(element, depth);
+    if (lit) close(element, depth);
     // A counter created below this element stays in scope for this element's following siblings, and dies with this element's parent — which is where the walk is now.
     while (scopes.length && scopes[scopes.length - 1].ownerDepth > depth) scopes.pop();
+    // Unless an ancestor already holds its name: then this element's own counter does not reach its following siblings (CSS Lists 3, the inheritance of counters; Chromium).
+    for (let i = scopes.length - 1; i >= 0 && scopes[i]!.ownerDepth === depth; i--) if (scopes.some((outer) => outer.name === scopes[i]!.name && outer.ownerDepth < depth)) scopes.splice(i, 1);
   };
   const alone = elementsThatMatter(doc, view, pseudos, letters);
   if (alone) {
@@ -310,10 +324,11 @@ function mayHold(hosts: Set<Element>|null, element: Element) {
  * One list item's marker as a real span, or null where it paints nothing or was already made.
  *
  * @param style - The item's own computed style.
+ * @param defer - The first moment: a marker that waits for the pages is left native.
  * @param writes - Where the item's own write is queued.
  * @throws {CasterError} An `<li>`'s marker this printer cannot express; another list item's becomes a warning instead.
  */
-function markerSpan(view: Window, item: HTMLElement, style: CSSStyleDeclaration, scopes: Scope[], ordinalOf: (item: Element) => number, out: Reification, writes: (() => void)[], quotes: QuoteState): HTMLElement|null {
+function markerSpan(view: Window, item: HTMLElement, style: CSSStyleDeclaration, scopes: Scope[], ordinalOf: (item: Element) => number, out: Reification, defer: boolean, writes: (() => void)[], quotes: QuoteState, declared: DeclaredStyles): HTMLElement|null {
   if (item.querySelector(`:scope > .${MARKER_CLASS}`)) return null;
   const hangs = style.listStylePosition !== 'inside' && opensWithBlock(view, item);
   const parent = item.parentElement;
@@ -324,11 +339,16 @@ function markerSpan(view: Window, item: HTMLElement, style: CSSStyleDeclaration,
   const listStyle = list ? view.getComputedStyle(list).listStyleType : style.listStyleType;
   const markerStyle = view.getComputedStyle(item, '::marker');
   const content = markerStyle.content;
+  // A marker that waits stays the browser's own until the pages exist.
+  if (defer && waitsForPage(item, content)) {
+    out.deferred.push(`${domPathish(item)}::marker`);
+    return null;
+  }
   let text;
   let source;
   // `content: none` generates no marker box at all (css-lists-3), so Blink paints nothing and there is nothing to make: the item is reified like one whose text is empty (the sixth review of the Press round: a disc list with `::marker { content: none }` printed three bullets).
   if (content === 'none') {
-    item.style.setProperty('display', 'block', 'important');
+    item.classList.add(BLOCK_CLASS);
     return null;
   }
   if (!content || content === 'normal') {
@@ -337,7 +357,7 @@ function markerSpan(view: Window, item: HTMLElement, style: CSSStyleDeclaration,
     if (style.listStyleImage !== 'none') throw new CasterError(`caster: list-style-image on ${domPathish(item)} is not one this printer can express. A list-style-type is, or a ::marker content string; the image would be printed as a ${listStyle} the page does not show.`, { element: domPathish(item) });
     if (SHAPE_MARKERS.includes(listStyle)) return shapeMarkerSpan(view, item, style, listStyle, hangs, out);
     try {
-      text = counterText(listStyle, ordinal);
+      text = counterText(listStyle, ordinal, declared, domPathish(item));
     } catch (error) {
       // An `<li>` refuses, as it always has. Another element made a list item is the paginator's own furniture more often than the author's, and a marker only the engine can draw is left to the engine, with a warning that says so.
       if (list || !(error instanceof CasterError)) throw error;
@@ -346,10 +366,10 @@ function markerSpan(view: Window, item: HTMLElement, style: CSSStyleDeclaration,
     }
   } else {
     source = '::marker';
-    text = resolveGenerated(content, item, scopes, domPathish(item), '::marker', quotes);
+    text = resolveGenerated(content, item, scopes, domPathish(item), '::marker', quotes, declared);
   }
   // The native marker goes, and `list-style-type` stays: `/ListNumbering` is read from it.
-  writes.push(() => item.style.setProperty('display', 'block', 'important'));
+  writes.push(() => item.classList.add(BLOCK_CLASS));
   // `list-style-type: none` paints no marker, so there is nothing to materialise and a `<span class="marker">` with no text would become a `Lbl` owning nothing — which is what the walk's `/ListNumbering /None` rule forbids beside it.
   if (text === '') return null;
   const span = item.ownerDocument.createElement('span');
@@ -379,7 +399,7 @@ function markerSpan(view: Window, item: HTMLElement, style: CSSStyleDeclaration,
 function shapeMarkerSpan(view: Window, item: HTMLElement, style: CSSStyleDeclaration, listStyle: string, hangs: boolean, out: Reification): HTMLElement|null {
   const doc = item.ownerDocument;
   const markerStyle = view.getComputedStyle(item, '::marker');
-  item.style.setProperty('display', 'block', 'important');
+  item.classList.add(BLOCK_CLASS);
   const host = doc.createElement('span');
   copyMarkerPaint(host, markerStyle);
   const probe = doc.createElement('span');
@@ -554,21 +574,21 @@ function implicitListItem(element: Element, style: CSSStyleDeclaration): { reset
  * @param writes - Where the element's own write is queued.
  * @throws {CasterError} A generated `content` this printer cannot express.
  */
-function pseudoSpan(view: Window, element: Element, which: '::before'|'::after', scopes: Scope[], apply: (style: CSSStyleDeclaration,depth: number) => void, depth: number, out: Reification, reads: string[]|null, writes: (() => void)[], quotes: QuoteState): HTMLElement|null {
+function pseudoSpan(view: Window, element: Element, which: '::before'|'::after', scopes: Scope[], apply: (style: CSSStyleDeclaration,depth: number) => void, depth: number, out: Reification, reads: string[]|null, writes: (() => void)[], quotes: QuoteState, declared: DeclaredStyles): HTMLElement|null {
   if (element.classList.contains(which === '::before' ? SUPPRESS_CLASS.before : SUPPRESS_CLASS.after)) return null;
   const style = view.getComputedStyle(element, which);
   const content = style.content;
   if (!content || content === 'none' || content === 'normal') return null;
   // The second moment leaves alone an element the pages show nowhere: it prints nothing, and a span frozen in it would be copied by the next cut, with this run's number in it, onto every page (a running element's original, which Cicero keeps hidden inside its block). `display: contents` has no box of its own but its pseudos do.
   if (!reads && !element.checkVisibility() && view.getComputedStyle(element).display !== 'contents') return null;
-  if (reads && (READS_PAGE.test(content) || (reads.length && waitsForReads(view, element, which, content, reads)))) {
+  if (reads && (waitsForPage(element, content) || (reads.length && waitsForReads(view, element, which, content, reads)))) {
     // Left native, it would count no depth now, and counted in the second moment it would stand at the depth of a walk that sees none of the quote marks before it.
     if (holdsQuote(content)) throw new CasterError(`caster: content on ${domPathish(element)}${which} holds a quote mark and also reads a value the engine has not delivered yet, so the quote's depth cannot be counted where the pseudo is made real. Either alone is one this printer can express.`, { element: domPathish(element) });
     out.deferred.push(`${domPathish(element)}${which}`);
     return null;
   }
   apply(style, depth);
-  const text = resolveGenerated(content, element, scopes, domPathish(element), which, quotes);
+  const text = resolveGenerated(content, element, scopes, domPathish(element), which, quotes, declared);
   // An empty `content` still generates a box, and one that paints, the frame `content: ""` and a border draw, is made real like any other so the box painter sees it (issue 8).
   if (text === '' && !paintsDecoration(style)) return null;
   // Such a box is sized by its used width and height, which before the run are the unpaginated page's, so it waits for the second moment as a pseudo that reads a delivered value does.
@@ -683,26 +703,37 @@ export function pairsOf( value: string,  fallback: number = 0) {
   return out;
 }
 
-/** A `content` that reads the page's own counters, which no element has before the cut. */
-const READS_PAGE = /\bcounter\(\s*pages?\s*[,)]/;
+/** The custom property the host rewrites `position: running(name)` into, the name its value (Cicero's `gcpm-encoding.js`' `RUNNING_PROP`, restated for the reason the engine's words are; `test/data-beltype.test.ts` pins it). */
+export const RUNNING_PROPERTY = '--beltype-running';
 
 /**
- * The value of `name` reset on the nearest element up the flat tree, through each slot and shadow host, or null.
+ * Whether the engine copies this element of an original per page rather than flowing it: a `position: fixed` box or a running element, read off the computed style as Cicero's `word-space.js`' `isFixedBox` reads it.
  *
- * @remarks For `page` and `pages` alone, which an engine may reset on a page host the light-tree walk never enters (Cicero's `setCounters`). It is asked before the walk's scopes, which answer only where no element up the flat tree resets the counter. An author counter keeps the walk's own answer.
+ * @remarks
+ * Egildo's ruling of 2026-11-08: the engine's intake no longer lifts such a box out of the block it was written in, so the original holds it at any depth while the engine's word space never held it and no flow fragment does (`fragments.js`' `stripFixedBoxes`). Its words are printed on every page as chrome, from the per-page copies the adapter reads in the fixed slot and the margin cells, and are checked there; the pairing and the partition leave the subtree out of the original. An element that cannot be asked is no such box.
  */
-function flatTreeReset(element: Element, name: string): Scope|null {
-  const view = element.ownerDocument.defaultView as Window;
-  // A shadow root is the one fragment a node's parent can be, and its host is the next box up.
-  for (let node: Node|null = element; node;) {
-    if (node.nodeType === Node.ELEMENT_NODE) {
-      const pair = pairsOf(view.getComputedStyle(node as Element).counterReset).find(([n]) => n === name);
-      if (pair) return { name, value: pair[1], ownerDepth: 0 };
-    }
-    const parent: Node|null = node.parentNode;
-    node = (node as Element).assignedSlot ?? (parent?.nodeType === Node.DOCUMENT_FRAGMENT_NODE ? (parent as ShadowRoot).host : parent);
-  }
-  return null;
+export function isCopiedPerPage(element: Element): boolean {
+  const win = element.ownerDocument?.defaultView;
+  if (!win || !element.isConnected) return false;
+  const style = win.getComputedStyle(element);
+  return style.position === 'fixed' || style.getPropertyValue(RUNNING_PROPERTY).trim() !== '';
+}
+
+/** A `content` that reads the page's own counters, which no element has before the cut. */
+const READS_PAGE = /\bcounters?\(\s*pages?\s*[,)]/;
+
+/** Whether a generated text waits for the pages: it reads the page's counters, or any counter from inside a box the engine copies to many pages, where each copy reads its own page's. */
+function waitsForPage(element: Element, content: string): boolean {
+  if (READS_PAGE.test(content)) return true;
+  if (PAINTS_COUNTER.test(content)) for (let up: Element|null = element; up; up = up.parentElement) if (isCopiedPerPage(up)) return true;
+  return false;
+}
+
+/** An element's children in the flat tree: a shadow root's, a slot's assigned ones (its own where nothing is assigned), or its own. */
+function flatChildren(element: Element): Element[] {
+  if (element.shadowRoot) return [...element.shadowRoot.children];
+  if (element.localName === 'slot' && (element as HTMLSlotElement).assignedNodes().length) return (element as HTMLSlotElement).assignedElements();
+  return [...element.children];
 }
 
 /** The innermost counter of that name in scope, or undefined. */
@@ -714,7 +745,7 @@ function innermost(scopes: Scope[], name: string) {
 /** A short, human name for an element in a refusal. The walk's own `domPathOf` needs a container this module does not have. */
 function domPathish( element: Element) {
   const id = element.id ? `#${element.id}` : '';
-  const cls = element.classList.length ? `.${[...element.classList].filter((c) => c !== SUPPRESS_CLASS.before && c !== SUPPRESS_CLASS.after).join('.')}` : '';
+  const cls = element.classList.length ? `.${[...element.classList].filter((c) => c !== SUPPRESS_CLASS.before && c !== SUPPRESS_CLASS.after && c !== BLOCK_CLASS).join('.')}` : '';
   return `${element.tagName.toLowerCase()}${id}${cls}`;
 }
 
@@ -725,26 +756,26 @@ function domPathish( element: Element) {
  * Strings, `counter()`, `counters()`, `attr()` and the four quote words are what this printer can express. An image, `element()` or an unresolved `var()` refuses by name: a hole where the author put a marker is the one outcome worse than a refusal, because the page still looks deliberate.
  *
  * @param quotes - The walk's quote depth, which a quote word moves; a fresh one where none is kept.
+ * @param declared - The document's own counter styles; read from the element's document where none is kept.
  * @throws {CasterError} An image, `element()`, an unresolved `var()`, a quote mark {@link quoteMark} cannot name, or any other value that is not a string, `counter()`, `counters()`, `attr()` or a quote word.
  */
-export function resolveGenerated(content: string, element: Element, scopes: Scope[], domPath: string, which: string, quotes: QuoteState = { depths: new Map(), made: false }): string {
+export function resolveGenerated(content: string, element: Element, scopes: Scope[], domPath: string, which: string, quotes: QuoteState = { depths: new Map(), made: false }, declared: DeclaredStyles = declaredStyles(element.ownerDocument)): string {
   let out = '';
-  const pattern = /"((?:[^"\\]|\\.)*)"|([a-zA-Z-]+)\(([^()]*)\)|(\S+)/g;
+  // A function's arguments may hold a string with a bracket or a comma in it.
+  const pattern = /"((?:[^"\\]|\\.)*)"|([a-zA-Z-]+)\(((?:"(?:[^"\\]|\\.)*"|[^()"])*)\)|(\S+)/g;
   for (const match of content.matchAll(pattern)) {
-    if (match[1] !== undefined) { out += match[1].replace(/\\(.)/g, '$1'); continue; }
+    if (match[1] !== undefined) { out += unescapeCss(match[1]); continue; }
     if (match[2] !== undefined) {
       const fn = match[2].toLowerCase();
-      const args = match[3].split(',').map((a) => a.trim());
+      const args = (match[3].match(/"(?:[^"\\]|\\.)*"|[^,\s]+/g) ?? []) as string[];
       if (fn === 'counter') {
-        // The page's own two ask the flat tree first: an engine resets them on the page host, and a reset the light-tree walk left in scope (a merged letter's `counter-reset: page 1` before a running clone that stands on another page) is not the one Chromium reads (Codeberg Caster issue 22).
-        const page = args[0] === 'page' || args[0] === 'pages';
-        const hit = (page ? flatTreeReset(element, args[0]) : null) ?? innermost(scopes, args[0]);
-        out += counterValueText(hit ? hit.value : 0, args[1] ?? 'decimal');
+        const hit = innermost(scopes, args[0]!);
+        out += spell(hit ? hit.value : 0, args[1] ?? 'decimal', declared, `${domPath}${which}`, domPath);
         continue;
       }
       if (fn === 'counters') {
         const separator = literalOf(args[1] ?? '""') ?? '';
-        const values = scopes.filter((scope) => scope.name === args[0]).map((scope) => counterValueText(scope.value, args[2] ?? 'decimal'));
+        const values = scopes.filter((scope) => scope.name === args[0]).map((scope) => spell(scope.value, args[2] ?? 'decimal', declared, `${domPath}${which}`, domPath));
         out += values.join(separator);
         continue;
       }
@@ -800,7 +831,7 @@ function quoteMark(element: Element, which: string, word: string, quotes: QuoteS
   if (value === 'none') return '';
   if (value === 'auto') pairs = marksOf(languageOf(element), domPath, which);
   else {
-    pairs = [...value.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((match) => match[1]!.replace(/\\(.)/g, '$1'));
+    pairs = [...value.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((match) => unescapeCss(match[1]!));
     if (pairs.length === 0 || pairs.length % 2 !== 0) throw new CasterError(`caster: quotes: ${value} on ${domPath}${which} is not one this printer can express. auto, none and pairs of strings are.`, { element: domPath });
   }
   const at = Math.min(opens ? depth : depth - 1, pairs.length / 2 - 1);
@@ -842,18 +873,22 @@ function marksOf(lang: string, domPath: string, which: string): readonly string[
   return BASIC_QUOTES;
 }
 
-/** A counter's value in a `list-style-type`-shaped style, without the marker suffix `counterText` adds — generated content carries its own punctuation in the author's own string. */
-function counterValueText( value: number,  style: string) {
-  switch (style) {
-    case 'decimal': return String(value);
-    case 'decimal-leading-zero': return String(value).padStart(2, '0');
-    case 'lower-roman': return roman(value).toLowerCase();
-    case 'upper-roman': return roman(value);
-    case 'lower-alpha': case 'lower-latin': return alpha(value).toLowerCase();
-    case 'upper-alpha': case 'upper-latin': return alpha(value);
-    case 'none': return '';
-    default: return String(value);
-  }
+/**
+ * A counter's value in a style's numerals, without the marker suffix `counterText` adds: generated content carries its own punctuation in the author's own string.
+ *
+ * @param on - The element and the pseudo that reads the counter, for the refusal.
+ * @throws {CasterError} A style the document declares, one that needs an algorithm of its own, or an unknown name where a sheet could not be read.
+ */
+function spell(value: number, style: string, declared: DeclaredStyles, on: string, domPath: string): string {
+  if (style === 'none') return '';
+  if (style === 'decimal') return String(value);
+  const { names, unreadable } = declared();
+  const own = names.has(style);
+  const text = own ? null : spellCounter(value, style);
+  if (text !== null) return text;
+  if (own || ALGORITHMIC.has(style) || unreadable) throw new CasterError(`caster: the counter style "${style}" on ${on} is one this printer cannot spell. Use decimal, or a roman, latin or greek style.`, { element: domPath });
+  // A name nobody declares is decimal, the specification's own fallback.
+  return String(value);
 }
 
 /** A quoted string's own text, or null for anything else. */
@@ -861,7 +896,12 @@ function literalOf( content: string) {
   if (!content || content === 'normal' || content === 'none') return null;
   const quoted = /^"((?:[^"\\]|\\.)*)"$/.exec(content.trim());
   if (!quoted) return null;
-  return quoted[1].replace(/\\(.)/g, '$1');
+  return unescapeCss(quoted[1]);
+}
+
+/** The characters a serialised CSS string stands for: Chromium writes a control character as its code in hexadecimal and one space, and `"` and `\` behind a backslash. */
+function unescapeCss(text: string): string {
+  return text.replace(/\\(?:([0-9a-f]{1,6})\s?|(.))/gis, (_, hex: string|undefined, character: string) => hex === undefined ? character : String.fromCodePoint(parseInt(hex, 16)));
 }
 
 /**
@@ -872,39 +912,12 @@ function literalOf( content: string) {
  *
  * @throws {CasterError} A `list-style-type` outside `MATERIALISABLE`.
  */
-function counterText( listStyle: string,  value: number) {
-  switch (listStyle) {
-    case 'decimal': return `${value}. `;
-    case 'decimal-leading-zero': return `${String(value).padStart(2, '0')}. `;
-    case 'lower-roman': return `${roman(value).toLowerCase()}. `;
-    case 'upper-roman': return `${roman(value)}. `;
-    case 'lower-alpha': case 'lower-latin': return `${alpha(value).toLowerCase()}. `;
-    case 'upper-alpha': case 'upper-latin': return `${alpha(value)}. `;
-    case 'none': return '';
-    // An unnamed type is a refusal and not an empty marker. The header promised a warning and none was ever written, so `list-style-type: lower-greek` or a `@counter-style` the author defined produced a silent `Lbl` with nothing in it — a list whose numbering the reader cannot see and the file does not admit to losing. The nine names above are the ones `/ListNumbering` also knows; anything else is a marker only the engine can render, and there is no honest guess.
-    default: throw new CasterError(`prepare: \`list-style-type: ${listStyle}\` is outside the table this printer can materialise (${MATERIALISABLE.join(', ')}); the marker it produces is one only the engine can draw`);
-  }
+function counterText( listStyle: string,  value: number, declared: DeclaredStyles, item: string) {
+  if (listStyle === 'none') return '';
+  // An unnamed type is a refusal and not an empty marker. The header promised a warning and none was ever written, so `list-style-type: lower-greek` or a `@counter-style` the author defined produced a silent `Lbl` with nothing in it — a list whose numbering the reader cannot see and the file does not admit to losing. The names of `MATERIALISABLE` are the ones `/ListNumbering` also knows; anything else is a marker only the engine can render, and there is no honest guess.
+  if (!MATERIALISABLE.includes(listStyle)) throw new CasterError(`prepare: \`list-style-type: ${listStyle}\` is outside the table this printer can materialise (${MATERIALISABLE.join(', ')}); the marker it produces is one only the engine can draw`);
+  return `${spell(value, listStyle, declared, `${item}::marker`, item)}. `;
 }
 
 /** The `list-style-type` values `counterText` can draw, for the refusal's own message. */
 const MATERIALISABLE = ['disc', 'circle', 'square', 'decimal', 'decimal-leading-zero', 'lower-roman', 'upper-roman', 'lower-alpha', 'lower-latin', 'upper-alpha', 'upper-latin', 'none'];
-
-const ROMAN = ([[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']] as const);
-
-/** Upper-case Roman numerals. */
-export function roman(value: number) {
-  if (!Number.isFinite(value) || value < 1 || value > 3999) return String(value);
-  let n = Math.floor(value);
-  let out = '';
-  for (const [amount, numeral] of ROMAN) while (n >= amount) { out += numeral; n -= amount; }
-  return out;
-}
-
-/** Bijective base-26: 1 → A, 26 → Z, 27 → AA. */
-export function alpha(value: number) {
-  if (!Number.isFinite(value) || value < 1) return String(value);
-  let n = Math.floor(value);
-  let out = '';
-  while (n > 0) { const r = (n - 1) % 26; out = String.fromCharCode(65 + r) + out; n = Math.floor((n - 1) / 26); }
-  return out;
-}

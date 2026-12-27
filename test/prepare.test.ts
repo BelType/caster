@@ -2,28 +2,18 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { roman, alpha, pairsOf, resolveGenerated, GEOMETRY_PROPERTIES, taskMark, TASK_MARKS } from '../src/adapters/prepare.ts';
+import { pairsOf, resolveGenerated, GEOMETRY_PROPERTIES, taskMark, TASK_MARKS } from '../src/adapters/prepare.ts';
+import { spellCounter } from '../src/adapters/counterStyles.ts';
 import { CasterError } from '../src/errors.ts';
 import { groundOf } from '../src/adapters/cicero.ts';
 
 test('roman numerals, over the range a page number can reach', () => {
-  assert.equal(roman(1), 'I');
-  assert.equal(roman(4), 'IV');
-  assert.equal(roman(9), 'IX');
-  assert.equal(roman(14), 'XIV');
-  assert.equal(roman(40), 'XL');
-  assert.equal(roman(1987), 'MCMLXXXVII');
-  assert.equal(roman(3999), 'MMMCMXCIX');
-  assert.equal(roman(0), '0', 'out of range answers with the number rather than an empty marker');
+  for (const [value, numeral] of [[1, 'I'], [4, 'IV'], [9, 'IX'], [14, 'XIV'], [40, 'XL'], [1987, 'MCMLXXXVII'], [3999, 'MMMCMXCIX']] as const) assert.equal(spellCounter(value, 'upper-roman'), numeral);
+  assert.equal(spellCounter(0, 'upper-roman'), '0', 'out of range answers with the number rather than an empty marker');
 });
 
 test('bijective base-26, which is what an alphabetic list counts in', () => {
-  assert.equal(alpha(1), 'A');
-  assert.equal(alpha(26), 'Z');
-  assert.equal(alpha(27), 'AA');
-  assert.equal(alpha(52), 'AZ');
-  assert.equal(alpha(53), 'BA');
-  assert.equal(alpha(703), 'AAA');
+  for (const [value, letters] of [[1, 'A'], [26, 'Z'], [27, 'AA'], [52, 'AZ'], [53, 'BA'], [703, 'AAA']] as const) assert.equal(spellCounter(value, 'upper-alpha'), letters);
 });
 
 test('the four geometry properties are registered with the guide\'s syntax and initial value', () => {
@@ -51,7 +41,7 @@ test('counter-reset / counter-increment / counter-set parse into name-value pair
 
 test('content resolves strings, counter(), counters() and attr(), and refuses everything else by name', () => {
   const scopes = [{ name: 'h2', value: 3, ownerDepth: 1 }, { name: 'sec', value: 2, ownerDepth: 1 }, { name: 'sec', value: 7, ownerDepth: 3 }];
-  const el = ({ getAttribute: ( n: string) => (n === 'data-tag' ? 'NOTE' : null) } as any);
+  const el = ({ ownerDocument: { styleSheets: [], adoptedStyleSheets: [] }, getAttribute: ( n: string) => (n === 'data-tag' ? 'NOTE' : null) } as any);
   const at = ( content: string) => resolveGenerated(content, el, scopes, 'h2', '::before');
 
   assert.equal(at('counter(h2) ". "'), '3. ');
