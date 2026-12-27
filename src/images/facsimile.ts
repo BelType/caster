@@ -7,7 +7,7 @@
  *
  * Two phases, because the measurement needs the page's size before it places anything and the writer does not exist until emission. {@link loadFacsimile} runs BEFORE the measurement, with the refusals; {@link embedFacsimiles} runs inside `emitStructure`, once per distinct page, deduplicated by content like every image.
  *
- * Refusals, never fallbacks, each naming the element: an encrypted file, a page past the file's end, a page whose fonts are not embedded (PDF 2.0 and PDF/UA-2 require the programs), a rotated page. A file that cannot be read as a PDF at all is refused the same way.
+ * Refusals, never fallbacks, each naming the element: an encrypted file, a page past the file's end, a page whose fonts are not embedded (PDF 2.0 and PDF/UA-2 require the programs), a rotated page. A file that cannot be read as a PDF at all is refused the same way. A copied page takes its content and resources and nothing else, so what a reader would show beyond them is refused too: an annotation, and a layer that is not simply on (*a facsimile refuses what it cannot show*).
  *
  * @packageDocumentation
  */
@@ -39,10 +39,11 @@ export type LoadedFacsimile = {
  * The facsimiles every distinct source needs, loaded and checked.
  *
  * @param images - The walk's list; only `kind: 'facsimile'` entries are read.
+ * @param warnings - The report's: one line for each copied page whose links paint nothing, since they do not work on the copy.
  * @returns Keyed by the walk's `src` (`facsimile:<url>#<page>`).
  * @throws {CasterError} Each refusal in the file's header, naming the element.
  */
-export async function loadFacsimiles(images: import('../walk/structure.ts').WalkImage[], gateway: Gateway): Promise<Map<string,LoadedFacsimile>> {
+export async function loadFacsimiles(images: import('../walk/structure.ts').WalkImage[], gateway: Gateway, warnings: string[]): Promise<Map<string,LoadedFacsimile>> {
   const out: Map<string,LoadedFacsimile> = new Map<any, any>();
   const sources: Map<string,{ bytes: Uint8Array; source: PDFDocument; }> = new Map<any, any>();
   for (const request of images) {
@@ -60,6 +61,7 @@ export async function loadFacsimiles(images: import('../walk/structure.ts').Walk
         throw new CasterError(`caster: the facsimile at ${request.domPath} names ${url}, which cannot be read as a PDF: ${error instanceof Error ? error.message : String(error)}`, { element: request.domPath });
       }
       if (opened.source.isEncrypted) throw new CasterError(`caster: the facsimile at ${request.domPath} names ${url}, which is encrypted; an encrypted file cannot be carried into a PDF/UA-2 file, and the printer asks for no password. Ship the page from an unencrypted copy`, { element: request.domPath });
+      if (hasHiddenLayer(opened.source)) throw new CasterError(`caster: the facsimile at ${request.domPath} names ${url}, which carries layers that are not all shown (/OCProperties); save it flattened`, { element: request.domPath });
       sources.set(url, opened);
     }
     const count = opened.source.getPageCount();
@@ -69,6 +71,8 @@ export async function loadFacsimiles(images: import('../walk/structure.ts').Walk
     if (rotation !== 0) throw new CasterError(`caster: page ${page} of ${url} (the facsimile at ${request.domPath}) is rotated ${rotation} degrees, and the printer places a page upright only; save it unrotated`, { element: request.domPath });
     const unembedded = firstUnembeddedFont(source);
     if (unembedded) throw new CasterError(`caster: page ${page} of ${url} (the facsimile at ${request.domPath}) uses the font ${unembedded}, which is not embedded in the file; PDF 2.0 and PDF/UA-2 require every font program to travel with the file, so a page that leans on the reader's own fonts cannot be carried. Embed the font in the source PDF`, { element: request.domPath });
+    const links = unshownLinks(source, (subtype) => new CasterError(`caster: the facsimile at ${request.domPath} names ${url}, whose page ${page} carries an annotation (${subtype}) that a copied page cannot show; save it flattened`, { element: request.domPath }));
+    if (links > 0) warnings.push(`caster: the facsimile at ${request.domPath} names ${url}, whose page ${page} carries ${links === 1 ? '1 link; it does not' : `${links} links; they do not`} work on the copied page`);
     // ponytail: the CropBox is used as it stands; its intersection with the MediaBox is not computed, and a CropBox that overhangs the MediaBox shows blank where it does.
     const crop = source.getCropBox();
     out.set(request.src, {
@@ -83,6 +87,55 @@ export async function loadFacsimiles(images: import('../walk/structure.ts').Walk
     });
   }
   return out;
+}
+
+/**
+ * The links of `page` that paint nothing, counted: no appearance and a border of width 0. A popup and a hidden annotation are passed over.
+ *
+ * @throws The refusal of any other annotation, which a reader paints and the copy would drop.
+ */
+function unshownLinks(page: PDFPage, refuse: (subtype: string) => CasterError): number {
+  const { PDFDict, PDFArray, PDFName, PDFNumber } = capability('pdf');
+  const key = (name: string) => PDFName.of(name);
+  const annots = page.node.lookup(key('Annots'));
+  let links = 0;
+  for (const ref of annots instanceof PDFArray ? annots.asArray() : []) {
+    const annot = page.node.context.lookup(ref);
+    if (!(annot instanceof PDFDict)) continue;
+    const subtype = String(annot.get(key('Subtype'))).slice(1);
+    const flags = annot.lookup(key('F'));
+    if (subtype === 'Popup' || (flags instanceof PDFNumber && (flags.asNumber() & 2) !== 0)) continue;
+    // /BS /W overrides /Border's third number; with neither, the border is 1 wide.
+    const style = annot.lookup(key('BS'));
+    const border = annot.lookup(key('Border'));
+    const width = style instanceof PDFDict ? style.lookup(key('W')) : border instanceof PDFArray ? border.lookup(2) : undefined;
+    if (subtype !== 'Link' || annot.has(key('AP')) || !(width instanceof PDFNumber) || width.asNumber() !== 0) throw refuse(subtype);
+    links++;
+  }
+  return links;
+}
+
+/** Whether the file has a layer that is not simply on: a base state other than on, a layer off, automatic states, or a membership that can hide what is on. */
+function hasHiddenLayer(doc: PDFDocument): boolean {
+  const { PDFDict, PDFArray, PDFName, PDFStream } = capability('pdf');
+  const key = (name: string) => PDFName.of(name);
+  const properties = doc.catalog.lookup(key('OCProperties'));
+  if (!(properties instanceof PDFDict)) return false;
+  const config = properties.lookup(key('D'));
+  if (config instanceof PDFDict) {
+    const base = config.get(key('BaseState'));
+    if (base !== undefined && String(base) !== '/ON') return true;
+    if (['OFF', 'AS'].some((name) => { const list = config.lookup(key(name)); return list instanceof PDFArray && list.size() > 0; })) return true;
+  }
+  // Every indirect object and what stands directly in it; a reference is met as an object of its own.
+  const hides = (value: unknown): boolean => {
+    if (value instanceof PDFArray) return value.asArray().some(hides);
+    if (value instanceof PDFStream) return hides(value.dict);
+    if (!(value instanceof PDFDict)) return false;
+    if (String(value.get(key('Type'))) === '/OCMD' && (value.has(key('VE')) || ['/AllOff', '/AnyOff'].includes(String(value.lookup(key('P')))))) return true;
+    return value.values().some(hides);
+  };
+  return doc.context.enumerateIndirectObjects().some(([, object]) => hides(object));
 }
 
 /** The source documents {@link reopenFacsimile} has opened, by the bytes they came from, so the pages of one file share one document and `embedPages` copies them with one copier (DESIGN.md S80). */
