@@ -783,6 +783,31 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
         for (const child of element.children)
             visit(child, self);
     };
+    /** The terms and definitions under a `<dl>`, or under a `<div>` that groups some of them (HTML, *the dl element*), which is read through. */
+    const visitDefinitions = (element: Element, self: StructureNode) => {
+        let item: StructureNode|null = null;
+        for (const child of element.children) {
+            const childTag = child.tagName;
+            if (childTag === 'DT') {
+                item = node('LI', self);
+                const label = node('Lbl', item);
+                ownerByElement.set(child, label.path);
+                block((child as HTMLElement), label.tag, label.path);
+                for (const grandchild of child.children) visit(grandchild, label);
+                continue;
+            }
+            if (childTag === 'DD') {
+                if (!item) item = node('LI', self);
+                const body = node('LBody', item);
+                ownerByElement.set(child, body.path);
+                block((child as HTMLElement), body.tag, body.path);
+                for (const grandchild of child.children) visit(grandchild, body);
+                continue;
+            }
+            if (childTag === 'DIV') { visitDefinitions(child, self); continue; }
+            visit(child, self);
+        }
+    };
     /** A list item: its reified marker the `Lbl`, everything else the `LBody`. */
     const visitAsListItem = (element: Element, parent: StructureNode) => {
         const self = noteLang(element, node('LI', parent, langAttrs(element)));
@@ -1493,29 +1518,7 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
         // A definition list is a list: `L` with one `LI` per term-plus-definition run, the `<dt>` as the `Lbl` and the `<dd>` as the `LBody`. `/ListNumbering` is `None`, because a `<dl>` paints no marker — and `None` is legal precisely where no item carries a `Lbl`… which is not this shape. So the value is `Unordered`, the 2.0 name for a list whose labels are not a counting sequence, and the terms are the labels.
         if (tag === 'DL') {
             const self = noteLang(element, node('L', parent, { listNumbering: 'Unordered', ...langAttrs(element) }));
-            let item: StructureNode|null = null;
-            for (const child of element.children) {
-                const childTag = child.tagName;
-                if (childTag === 'DT') {
-                    item = node('LI', self);
-                    const label = node('Lbl', item);
-                    ownerByElement.set(child, label.path);
-                    block((child as HTMLElement), label.tag, label.path);
-                    for (const grandchild of child.children) visit(grandchild, label);
-                    continue;
-                }
-                if (childTag === 'DD') {
-                    if (!item) item = node('LI', self);
-                    const body = node('LBody', item);
-                    ownerByElement.set(child, body.path);
-                    block((child as HTMLElement), body.tag, body.path);
-                    for (const grandchild of child.children) visit(grandchild, body);
-                    continue;
-                }
-                // A `<div>` wrapper around a term-and-definition pair is legal HTML and is transparent here.
-                if (childTag === 'DIV') { for (const grandchild of child.children) visit(grandchild, self); continue; }
-                visit(child, self);
-            }
+            visitDefinitions(element, self);
             return;
         }
         if (tag === 'DT' || tag === 'DD') {
