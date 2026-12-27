@@ -25,6 +25,10 @@
 - **A family split by `unicode-range` is one composite face**: each letter prints in its own file, and a family declared twice takes the last declaration. A run in a fallback face stands on the line's baseline.
 - **Capitals and letter forms follow `lang`**: Turkish, Azeri, Lithuanian and Greek capitals, and a face's `locl` forms.
 - **A hidden picture is not painted** and has no `Figure`.
+- **A faded element is painted as one group with everything in it**: words, pictures, borders, underlines and drawings, and one faded group inside another. Until now `opacity` faded a box's own background and border, and what stood in it was at full strength. Words at zero stay in the file, unseen.
+- **A picture or a drawing that crosses the foot is cut there and goes on on the next page**, also in a box the page divides. It ran to the edge of the paper, and the next page lacked its rest. Its `Figure` has no `/BBox` where it stands on two pages.
+- **A drawing with words that the page cuts prints**, each word once, on the page that holds its top. It was refused.
+- **A box that hides its overflow hides and cuts its pictures too.** They were painted whole, over the text below; one hidden whole has no `Figure`.
 - **A shape keeps its mask when its fill is a translucent gradient.**
 - **What is read and not painted is named in the report's `deferred`**: `text-shadow`, `-webkit-text-stroke`, `font-size-adjust`, a stroke and a `url()` fill on a drawing's words.
 - **A second print in one page measures its own fonts**, where it kept the first one's.
@@ -37,7 +41,7 @@
 - **An answer from the shared writer worker reaches only the request that asked for it** (specs/004-list-contract). The page took the next message on the port as its answer, so after a time-out the next print could receive the last one's file. Each request now brings its own port.
 - **A facsimile refuses what it cannot show** (specs/004-list-contract). Only a page's content and resources are copied, so a stamp, a filled form or a visible link vanished from the print and a layer switched off was printed. Both are refused by name. A link that paints nothing does not stop the print, and the report says the page's links do not work on the copy.
 - **One file under two addresses is one form** (specs/004-list-contract). Two facsimiles with the same bytes made the next one take a name already used, and a figure drew another file's page.
-- The display list takes a `fade` pair, everything up to its end composited as one isolated group at an opacity, and `clips` on an image item. Both writers write them; the print does not ask for them yet.
+- **The display list takes a `fade` pair**, everything up to its end composited as one isolated group at an opacity, and `clips` on an image item. Both writers write them. The list keeps version 8 (DESIGN.md S113).
 - **forme reads what Chromium builds** (specs/004-list-contract). A drawing 500 groups deep and a picture whose description holds half an emoji were refused under `writer: 'forme'`; both print. An appended document keeps its elements' `/Ref` and associated files, and two forms that use one resource name each keep their own. forme's changelog has the rest.
 
 ## 0.2.16 — 2026-12-21
