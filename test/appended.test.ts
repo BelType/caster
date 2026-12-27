@@ -8,7 +8,6 @@ import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
-import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -28,6 +27,7 @@ import type { PDFRawStream } from 'pdf-lib';
 import type { DisplayList, StructElement } from '../src/displayList.ts';
 import type { AsideObject, LoadedAppended } from '../src/images/appended.ts';
 import type { Gateway } from '../src/host/gateway.ts';
+import { validator } from './validators.ts';
 
 const LISTS = path.join(path.dirname(fileURLToPath(new URL('../package.json', import.meta.url))), 'fixtures', 'lists');
 const committed: { name: string; list: { blobs: string[] } }[] = JSON.parse(fs.readFileSync(path.join(LISTS, 'corpus.json'), 'utf8')).documents;
@@ -358,8 +358,8 @@ async function values(bytes: Uint8Array): Promise<Record<string, string>> {
 function verdicts(bytes: Uint8Array, flavour: 'ua1' | 'ua2'): { qpdf: string | null; failed: string[] | null } {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'caster-appended-')), 'appended.pdf');
   fs.writeFileSync(file, bytes);
-  const qpdf = spawnSync('qpdf', ['--check', file], { encoding: 'utf8' });
-  const vera = spawnSync('verapdf', ['--flavour', flavour, '--format', 'json', file], { encoding: 'utf8', maxBuffer: 1 << 28 });
+  const qpdf = validator('qpdf', ['--check', file]);
+  const vera = validator('verapdf', ['--flavour', flavour, '--format', 'json', file]);
   return {
     qpdf: qpdf.error ? null : `${qpdf.status} ${qpdf.stderr.trim()}`.trim(),
     failed: vera.error || !vera.stdout ? null : JSON.parse(vera.stdout).report.jobs.flatMap((job: any) => job.validationResult.flatMap((result: any) => result.details.ruleSummaries.map((rule: any) => `${rule.clause} t${rule.testNumber} (${rule.failedChecks})`)))
@@ -372,7 +372,7 @@ function verdicts(bytes: Uint8Array, flavour: 'ua1' | 'ua2'): { qpdf: string | n
 function signedBy(bytes: Uint8Array, fields: string[]): { signed: Uint8Array; summary: string; ok: boolean } | null {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'caster-signed-'));
   const at = (name: string) => path.join(dir, name);
-  const cert = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', at('key.pem'), '-out', at('cert.pem'), '-days', '2', '-subj', '/CN=Caster test signer', '-addext', 'keyUsage=critical,digitalSignature,nonRepudiation'], { encoding: 'utf8' });
+  const cert = validator('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', at('key.pem'), '-out', at('cert.pem'), '-days', '2', '-subj', '/CN=Caster test signer', '-addext', 'keyUsage=critical,digitalSignature,nonRepudiation']);
   if (cert.error) return null;
   assert.equal(cert.status, 0, cert.stderr);
   fs.writeFileSync(at('0.pdf'), bytes);
@@ -380,12 +380,12 @@ function signedBy(bytes: Uint8Array, fields: string[]): { signed: Uint8Array; su
   const font = path.join(FIXTURES, 'roads', 'fonts', 'SourceSansPro-Regular.otf');
   fs.writeFileSync(at('pyhanko.yml'), `stamp-styles:\n  caster:\n    type: text\n    stamp-text: "Firmato da %(signer)s\\n%(ts)s"\n    text-box-style:\n      font: ${JSON.stringify(font)}\n`);
   for (const [n, field] of fields.entries()) {
-    const sign = spawnSync('pyhanko', ['--config', at('pyhanko.yml'), 'sign', 'addsig', '--style-name', 'caster', '--field', field, '--existing-only', '--use-pades', 'pemder', '--key', at('key.pem'), '--cert', at('cert.pem'), '--no-pass', at(`${n}.pdf`), at(`${n + 1}.pdf`)], { encoding: 'utf8' });
+    const sign = validator('pyhanko', ['--config', at('pyhanko.yml'), 'sign', 'addsig', '--style-name', 'caster', '--field', field, '--existing-only', '--use-pades', 'pemder', '--key', at('key.pem'), '--cert', at('cert.pem'), '--no-pass', at(`${n}.pdf`), at(`${n + 1}.pdf`)]);
     if (sign.error) return null;
     assert.equal(sign.status, 0, `pyHanko signs ${field}: ${sign.stderr}`);
   }
   const signed = new Uint8Array(fs.readFileSync(at(`${fields.length}.pdf`)));
-  const check = spawnSync('pyhanko', ['sign', 'validate', '--trust', at('cert.pem'), '--no-revocation-check', '--pretty-print', at(`${fields.length}.pdf`)], { encoding: 'utf8' });
+  const check = validator('pyhanko', ['sign', 'validate', '--trust', at('cert.pem'), '--no-revocation-check', '--pretty-print', at(`${fields.length}.pdf`)]);
   return { signed, summary: check.stdout, ok: check.status === 0 };
 }
 

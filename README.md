@@ -310,6 +310,7 @@ A print job cannot recover from a colour the author demanded and the exporter qu
 | Pairing | a continuation that does not mirror its source (tag, child count, stamp); fragments that do not cover their block; a continued table with no earlier table |
 | Alternatives | an `<img>` with no `alt`, a `<canvas>` with no `aria-label`, an inline `<svg>` with no `<title>`, `aria-label` or `aria-hidden`; a `role="img"` with no `aria-label`, a `role="heading"` with no `aria-level`, a `role="listitem"` outside a list |
 | Images | a 12-bit JPEG; an `<img>` the engine broke across pages; an SVG-in-`<img>` with an `object-fit` other than `fill` or `contain`, a non-default `object-position`, or bytes that are not SVG |
+| Text | a word that mixes directions, such as Hebrew letters and digits in one face: the shaper takes a word in one direction |
 | Colour | a `--pdf-*` hint that does not parse; `--pdf-background-color`, `--pdf-border-*-color`, `--pdf-fill` and `--pdf-stroke`, which the painting does not read |
 | CSS | a `list-style-type` outside the marker table; `list-style-image`; `text-transform: full-width` or `full-size-kana`; `content: url()` in a pseudo-element; of the quote marks, which print with the marks the browser paints, a language tag whose primary subtag is not two or three letters, a `quotes` value that is not `auto`, `none` or pairs of strings, a pseudo holding a quote that also waits for a value the engine delivers, and a quote mark first generated after an earlier reification; a `background-image` in `@page` that is neither one `url()` nor linear and radial gradients (a conic gradient, an image beside a gradient), whose tile repeats inside the page, or that sets `background-origin`, `background-clip`, `background-attachment` or `background-blend-mode`; any under Paged.js |
 | Flags | `shaper: 'fontkit'`, `subset: 'pdf-lib'`, `convertRgb: 'endpoint'`; any unknown flag or value |
@@ -322,6 +323,8 @@ Wherever the file was made to differ from what the screen composites, by a polic
 ## The display list
 
 `print()` does not write the file from the page. It builds a display list first: the document as plain data, in the order the writer paints it, every length in points, every font program, image and ICC profile a blob under its SHA-256, the structure tree already resolved, each font instance's widths, the creation date and the colour story. The writer, `emitStructure(list)`, reads that list and nothing else, and returns the file and the records of what it chose (the MCIDs, the pen adjustments, each font's subset, each image's XObject). The same list prints the same bytes, in the page and in node, on any machine (*the same list prints the same bytes*, `DESIGN.md` S102). That is what lets a second writer, in another language, be written against the list alone.
+
+Two members say what is painted together and what is cut. A `fade` pair, one item that opens and one that closes, makes everything between them one group at one opacity; an image item's `clips` are the page and the boxes that cut the picture.
 
 The schema is one file, `src/displayList.ts`, and what a writer returns is another, `src/displayList/contract.ts`. `validateList(list)` refuses a list no writer could write, with a sentence for each refusal, and `recordsOf(list, records)` makes everything the report derives from a writer's records.
 

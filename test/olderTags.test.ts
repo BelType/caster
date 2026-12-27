@@ -13,13 +13,13 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { launchBrowser } from './launch.ts';
 import { contentType } from '@beltype/common/mime';
 import { WRITER } from './writer.ts';
 
 import type { StructElement } from '../src/displayList.ts';
+import { validator } from './validators.ts';
 
 const PACKAGE = path.dirname(fileURLToPath(new URL('../package.json', import.meta.url)));
 const DIST = path.join(PACKAGE, 'dist');
@@ -80,7 +80,7 @@ export async function printFixture(name: string, engine: 'strip' | 'pagedjs' = '
 export function verapdfUa2(bytes: Buffer, name: string): string[] | null {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'caster-older-')), `${name}.pdf`);
   fs.writeFileSync(file, bytes);
-  const run = spawnSync('verapdf', ['--flavour', 'ua2', '--format', 'json', file], { encoding: 'utf8', maxBuffer: 1 << 28 });
+  const run = validator('verapdf', ['--flavour', 'ua2', '--format', 'json', file]);
   if (run.error || !run.stdout) return null;
   return JSON.parse(run.stdout).report.jobs.flatMap((job: any) => (job.validationResult ?? [{ details: { ruleSummaries: [{ clause: 'not validated', testNumber: 0, failedChecks: 0 }] } }])
     .flatMap((result: any) => result.details.ruleSummaries.map((rule: any) => `${rule.clause} t${rule.testNumber} (${rule.failedChecks})`)));

@@ -13,7 +13,6 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { launchBrowser } from './launch.ts';
 import { contentType } from '@beltype/common/mime';
@@ -23,6 +22,7 @@ import { headingBreaks } from '../src/walk/structure.ts';
 import { validateList } from '../src/displayList/validate.ts';
 
 import type { DisplayList, StructElement } from '../src/displayList.ts';
+import { validator } from './validators.ts';
 
 const PACKAGE = path.dirname(fileURLToPath(new URL('../package.json', import.meta.url)));
 const DIST = path.join(PACKAGE, 'dist');
@@ -100,7 +100,7 @@ async function printDoc(file: string, options: Record<string, unknown>, { inject
 function verapdf(flavour: string, bytes: Buffer, name: string): string[] | null {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'caster-pdf17-')), `${name}.pdf`);
   fs.writeFileSync(file, bytes);
-  const run = spawnSync('verapdf', ['--flavour', flavour, '--format', 'json', file], { encoding: 'utf8', maxBuffer: 1 << 28 });
+  const run = validator('verapdf', ['--flavour', flavour, '--format', 'json', file]);
   if (run.error || !run.stdout) return null;
   return JSON.parse(run.stdout).report.jobs.flatMap((job: any) => (job.validationResult ?? [{ details: { ruleSummaries: [{ clause: 'not validated', testNumber: 0, failedChecks: 0 }] } }])
     .flatMap((result: any) => result.details.ruleSummaries.map((rule: any) => `${rule.clause}-${rule.testNumber} (${rule.failedChecks})`)));
@@ -110,7 +110,7 @@ function verapdf(flavour: string, bytes: Buffer, name: string): string[] | null 
 function qpdfCheck(bytes: Buffer, name: string): { ok: boolean; out: string } | null {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'caster-pdf17-')), `${name}.pdf`);
   fs.writeFileSync(file, bytes);
-  const run = spawnSync('qpdf', ['--check', file], { encoding: 'utf8' });
+  const run = validator('qpdf', ['--check', file]);
   if (run.error) return null;
   return { ok: run.status === 0, out: run.stdout + run.stderr };
 }
