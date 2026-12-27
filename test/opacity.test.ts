@@ -13,6 +13,7 @@ import * as mupdf from 'mupdf';
 import { cutAndPrint, inTab, SMALL_PAGE, wordsOf } from './cut.ts';
 
 import { treeWords } from './structureOf.ts';
+import { failures } from './verapdf.ts';
 
 import type { Printed } from './cut.ts';
 
@@ -122,3 +123,12 @@ test('the tree reads a faded document as it reads the same document unfaded, and
   const { words, picture } = means(ours.bytes!, 8, SPOTS[8]!);
   assert.deepEqual([words, picture], [[255, 255, 255], [255, 255, 255]]);
 });
+
+// The CMYK case's words and masks stand under the profile every claim here is printed with.
+for (const [standard, flavours] of [['ua-2', ['ua2']], ['ua-2,a-4', ['ua2', '4']], ['a-2b', ['2b']], ['ua-1', ['ua1']]] as const) {
+  test(`faded things pass veraPDF under ${standard}`, async () => {
+    const printed = await cutAndPrint(CASES, SMALL_PAGE, { profile: PROFILE, standard });
+    assert.equal(printed.refused, undefined);
+    for (const flavour of flavours) assert.deepEqual(failures(printed, flavour), [], flavour);
+  });
+}
