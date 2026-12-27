@@ -88,7 +88,7 @@ export const cutAndPrint = (body: string, css: string, flags: Record<string, unk
  *
  * @param adapt - JavaScript, a function of the strip and its page elements, that may change the strip or add to it (`intervals`, `twinOf`) before it is printed.
  */
-export const printStrip = (pages: string[], { css = '', rest = '', prepare = true, adapt = '' }: { css?: string; rest?: string; prepare?: boolean; adapt?: string } = {}): Promise<Printed> =>
+export const printStrip = (pages: string[], { css = '', rest = '', prepare = true, adapt = '', writer = WRITER }: { css?: string; rest?: string; prepare?: boolean; adapt?: string; writer?: typeof WRITER } = {}): Promise<Printed> =>
   inTab(`<style>${SMALL_PAGE} .page { width: 300px; height: 260px; } ${css}</style>`, `<div class="strip">${pages.map((page) => `<div class="page">${page}</div>`).join('')}</div>${rest}`, (tab) => tab.evaluate(async ({ prepare, adapt, writer }) => {
     const caster = await import('/_beltype/caster/src/index.js' as string);
     try {
@@ -108,7 +108,7 @@ export const printStrip = (pages: string[], { css = '', rest = '', prepare = tru
     } catch (error) {
       return { refused: String((error as Error).message) };
     }
-  }, { prepare, adapt, writer: WRITER }));
+  }, { prepare, adapt, writer }));
 
 /** Each page's words, as a reader extracts them. */
 export function wordsOf(printed: Printed): string[] {

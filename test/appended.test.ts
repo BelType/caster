@@ -473,6 +473,17 @@ test('the PDF 1.7 road under ua-1: the form grafted under a Part, each field giv
   if (checked.failed !== null) assert.deepEqual(checked.failed, [], 'veraPDF ua1, which failed 7.18.1-3 on the three fields with a /Contents and no /TU');
 });
 
+test('a form whose tree holds a /Ref and an associated file keeps both, and qpdf and veraPDF ua2 pass', async (t) => {
+  const { doc, checked } = await grafted(t, new Uint8Array(fs.readFileSync(path.join(FIXTURES, 'appended', 'refs.pdf'))));
+  if (checked.qpdf !== null) assert.equal(checked.qpdf, '0', 'qpdf --check');
+  if (checked.failed !== null) assert.deepEqual(checked.failed, [], 'veraPDF ua2');
+  const elements = doc.context.enumerateIndirectObjects().map(([, object]) => object).filter((object): object is PDFDict => object instanceof PDFDict && object.has(PDFName.of('S')));
+  const paragraph = elements.find((element) => String(element.get(PDFName.of('S'))) === '/P' && element.has(PDFName.of('Ref')))!;
+  const heading = paragraph.lookup(PDFName.of('Ref'), PDFArray).lookup(0, PDFDict);
+  assert.equal(String(heading.get(PDFName.of('S'))), '/H1');
+  assert.equal(heading.lookup(PDFName.of('AF'), PDFArray).lookup(0, PDFDict).lookup(PDFName.of('Desc'), PDFString, PDFHexString).decodeText(), 'The heading as MathML');
+});
+
 test('the F24, under CASTER_F24: its 279 fields with their values, qpdf and veraPDF ua2', { skip: process.env.CASTER_F24 ? false : 'CASTER_F24 names no filled F24' }, async (t) => {
   const f24 = new Uint8Array(fs.readFileSync(process.env.CASTER_F24!));
   const { bytes, checked } = await grafted(t, f24);

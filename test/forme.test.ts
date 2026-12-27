@@ -23,6 +23,7 @@ import { CasterError } from '../src/errors.ts';
 import { contentType } from '@beltype/common/mime';
 import { launchBrowser } from './launch.ts';
 import { loadWriters } from './writer.ts';
+import { printStrip, wordsOf } from './cut.ts';
 import { emitStructure } from '../src/emit/structureEmit.ts';
 import { validateList } from '../src/displayList/validate.ts';
 import * as mupdf from 'mupdf';
@@ -357,4 +358,16 @@ test('an answer that comes after its request timed out is dropped, and the next 
     await browser.close();
     server.close();
   }
+});
+
+test('in the page\'s worker forme writes a drawing as deep as the HTML parser builds one, and a picture whose alt holds half an emoji', async () => {
+  // `<html>`, `<body>` and the `<svg>` stand above the groups, and the parser stops at 512 elements. Each group fades, or the drawing would be flat.
+  const deep = `<p>before</p><svg role="img" aria-label="deep" width="100" height="40">${'<g opacity="0.99">'.repeat(500)}<rect width="50" height="20" fill="red"/>${'</g>'.repeat(500)}</svg>`;
+  // MuPDF cannot follow a page 500 groups deep, so the file's words are not read here.
+  assert.equal((await printStrip([deep], { writer: 'forme' })).refused, undefined);
+  const half = '<p>before</p><img src="/fixtures/roads/photo.png" width="40" height="40" alt="x">';
+  const printed = await printStrip([half], { writer: 'forme', adapt: "(strip, [page]) => { page.querySelector('img').alt = 'half \\ud83d'; }" });
+  assert.equal(wordsOf(printed)[0], 'before');
+  // The file keeps the half as the page holds it, as the oracle's does, and a reader shows U+FFFD.
+  assert.match(printed.bytes!.toString('latin1'), /\/Alt <FEFF00680061006C00660020D83D>/i);
 });

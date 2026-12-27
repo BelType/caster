@@ -24,26 +24,26 @@ Each test is written first and run red. A, B, C and D can run at the same time: 
 **D. The list** (`src/displayList.ts`, `src/displayList/validate.ts`; `forme/src/read.rs`, `list.rs`, `validate.rs`). Not beside spec 003, which changes the same files. This goes first.
 - [x] The rule for the number in the header of `src/displayList.ts`, cited from `forme/src/list.rs`. Test: none (prose); forme cites it in its own commit.
 - [x] `test/displayList.test.ts`: the broken lists of the plan's table, each with its sentence. *Today `validateList` passes them.* Test: `test/displayList.test.ts`, *validateList refuses a list no writer could write*.
-- [ ] `forme/tests/corpus.rs`: the same lists, the same sentences. *Today forme panics.*
+- [x] `forme/tests/corpus.rs`: the same lists, the same sentences. *Today forme panics.*
 - [x] The checks, in both. Proof: both tests, and every committed list still passes. Test: the same, and `identity -- replay` (forme's half is forme's).
-- [ ] `forme/src/read.rs`: a lone surrogate in `alt`, in a link's address and in a form's key reads as U+FFFD; one in `kind` is refused. An attribute object with one in an entry of `Headers` reads, and the entry equals the `id` it names, read the same way; one in `Scope` is refused. *Today all are refused.* The comments that say only a text takes one, in `read.rs` and `list.rs`, are corrected.
-- [ ] `forme/tests/corpus.rs`: a list with 500 nested groups is written, on a thread of 64 MiB; one of 1 300 levels is refused as too deep. *Today both are "not JSON".* The reader's own unit test uses closed brackets: `"[".repeat(1200) + &"]".repeat(1200)` is read, and 1 300 opened and closed are refused with the "too deep" sentence. *Today both are refused, as "recursion limit exceeded".* The 130 unclosed brackets leave the list of bad texts: they fail at their end whatever the limit.
-- [ ] The limit, its sentence, the thread in `src/main.rs`.
+- [x] `forme/src/read.rs`: a lone surrogate in `alt`, in a link's address and in a form's key reads as U+FFFD; one in `kind` is refused. An attribute object with one in an entry of `Headers` reads, and the entry equals the `id` it names, read the same way; one in `Scope` is refused. *Today all are refused.* The comments that say only a text takes one, in `read.rs` and `list.rs`, are corrected.
+- [x] `forme/tests/corpus.rs`: a list with 500 nested groups is written, on a thread of 64 MiB; one of 1 300 levels is refused as too deep. *Today both are "not JSON".* The reader's own unit test uses closed brackets: `"[".repeat(1200) + &"]".repeat(1200)` is read, and 1 300 opened and closed are refused with the "too deep" sentence. *Today both are refused, as "recursion limit exceeded".* The 130 unclosed brackets leave the list of bad texts: they fail at their end whatever the limit.
+- [x] The limit, its sentence, the thread in `src/main.rs`.
 
 **E. The facsimile, in forme** (`forme/src/facsimile.rs`, `forme/vendor/hayro-write/src/lib.rs`)
-- [ ] `forme/tests/corpus.rs`: two addresses with one blob, then a third file: names are distinct. A page whose content has a broken filter is refused. *Today one name serves two forms, and the page is blank.*
-- [ ] The search across groups; an error out of `write_xobject`. `NOTICE`.
+- [x] `forme/tests/corpus.rs`: two addresses with one blob, then a third file: names are distinct. A page whose content has a broken filter is refused. *Today one name serves two forms, and the page is blank.*
+- [x] The search across groups; an error out of `write_xobject`. `NOTICE`.
 
 **F. The appended document, in forme** (`forme/src/appended.rs`, `forme/vendor/hayro-write/src/primitive.rs`)
-- [ ] `fixtures/appended/make-form.mjs` writes a second file with an element that names another by `/Ref` and one with an `/AF`, its file described by `/Desc`. `form.pdf` does not move.
-- [ ] `forme/tests/appended.rs`: both keys are in the grafted file. Two sources with `/DR /Encoding /PDFDocEncoding`: each key once. *Today the first are gone and the second is there twice.* A facsimile still drops both keys.
-- [ ] The keys kept under a graft; the rename in every category; `NOTICE`.
-- [ ] The validators in a test of their own in `forme/tests/appended.rs`, and the release's command in forme's README. Proof, with no qpdf on the path: `cargo test --test appended` lists the test as ignored and says what it needs, and the same command with `-- --include-ignored` fails and names qpdf. The same with no veraPDF. *Today both pass.*
+- [x] `fixtures/appended/make-form.mjs` writes a second file with an element that names another by `/Ref` and one with an `/AF`, its file described by `/Desc`. `form.pdf` does not move.
+- [x] `forme/tests/appended.rs`: both keys are in the grafted file. Two sources with `/DR /Encoding /PDFDocEncoding`: each key once. *Today the first are gone and the second is there twice.* A facsimile still drops both keys.
+- [x] The keys kept under a graft; the rename in every category; `NOTICE`.
+- [x] The validators in a test of their own in `forme/tests/appended.rs`, and the release's command in forme's README. Proof, with no qpdf on the path: `cargo test --test appended` lists the test as ignored and says what it needs, and the same command with `-- --include-ignored` fails and names qpdf. The same with no veraPDF. *Today both pass.*
 
 **G. Together, once** (after D, E, F and spec 003's forme work)
-- [ ] `-zstack-size=4194304` in `scripts/bundle-forme.js` and in forme's README recipe. The module rebuilt from a forme commit, for testing: the released one is bundled from forme's tag. Proof: the script prints the size under 1 750 000.
-- [ ] `test/forme.test.ts`: a page with an `<svg>` of 500 nested `<g>`, and one with half an emoji in an `alt`, print in the page's worker. *Today both are refused.*
-- [ ] `test/appended.test.ts`: the second form file, printed and read by veraPDF `ua2` and qpdf.
-- [ ] The gate. `npm run identity -- check` and `-- replay`: every committed list prints the same bytes, `roads` and `vector-roads` included. `check` names `fade`, which spec 003 wrote by hand, as left out.
-- [ ] `pnpm run check`, `pnpm test`, `cargo test -- --include-ignored`.
-- [ ] DESIGN.md: S113, the rule of the number; S80, S104 and S112 amended. CHANGELOG in both repositories; forme's README on what a graft keeps.
+- [x] `-zstack-size=4194304` in `scripts/bundle-forme.js` and in forme's README recipe. The module rebuilt from a forme commit, for testing: the released one is bundled from forme's tag. Proof: the script prints the size under 1 750 000.
+- [x] `test/forme.test.ts`: a page with an `<svg>` of 500 nested `<g>`, and one with half an emoji in an `alt`, print in the page's worker. *Today both are refused.*
+- [x] `test/appended.test.ts`: the second form file, printed and read by veraPDF `ua2` and qpdf.
+- [x] The gate. `npm run identity -- check` and `-- replay`: every committed list prints the same bytes, `roads` and `vector-roads` included. `check` names `fade`, which spec 003 wrote by hand, as left out.
+- [x] `pnpm run check`, `pnpm test`, `cargo test -- --include-ignored`.
+- [x] DESIGN.md: S113, the rule of the number; S80, S104 and S112 amended. CHANGELOG in both repositories; forme's README on what a graft keeps.
