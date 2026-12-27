@@ -1135,8 +1135,8 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                         if (hyphen === '\u2010' && shaped.gids[shaped.gids.length - 1] === 0)
                             shaped = shapeWord(match.face.url, word + '-', sizePx, features, undefined, shaperVariations(coords));
                         const upem = upemOf(match.face.url);
-                        // The PART's own family, not the element's first one: a fallback run is set in the face the walk found, and `ascentPx(fontString)` below reads the baseline off it. Naming the text face for an emoji run would place the picture on the text face's ascent.
-                        const fontString = `${style.fontStyle} ${style.fontWeight} ${sizePx}px "${match.face.family}"`;
+                        // The baseline is the line's, which the browser took from the element's first available font; a fallback run stands on it too (spec 003, requirement 11). The whole list, so the canvas answers for that font.
+                        const fontString = `${style.fontStyle} ${style.fontWeight} ${sizePx}px ${style.fontFamily}`;
                         const chain = chains?.chainOf(parent) ?? null;
                         const clips = options.clipsOf ? clipsOfCached(parent, page, chain && !isIdentityMatrix(chain.matrix) ? chain.matrix : null) : [];
                         segments.push({
@@ -1569,7 +1569,7 @@ function measureSvgText(request: SvgTextRequest, ctx: { claimed: Set<Text>; cont
         const last = element.getEndPositionOfChar(end - 1);
         // `getStartPositionOfChar` answers the alignment point, before `dominant-baseline` or `alignment-baseline` moved the glyphs; `getExtentOfChar` answers the moved cell, whose top is the alphabetic baseline less the ascent. Measured 2026-11-07 on Chromium: 16px sans-serif at y=100 starts at 100 under every baseline, its cell's top at 86 under `alphabetic`, 91 under `central`, 90.19 under `middle`. Mermaid centres every sequence-diagram label this way.
         const aligned = (paint.dominantBaseline !== 'auto' && paint.dominantBaseline !== 'alphabetic') || !['auto', 'baseline', 'alphabetic'].includes(paint.alignmentBaseline);
-        const shift = aligned ? element.getExtentOfChar(start).y + ascentPx(`${own.fontStyle} ${own.fontWeight} ${own.fontSize} "${match.face.family}"`) - first.y : 0;
+        const shift = aligned ? element.getExtentOfChar(start).y + ascentPx(`${own.fontStyle} ${own.fontWeight} ${own.fontSize} ${own.fontFamily}`) - first.y : 0;
         const [startX, startY] = apply(placed, first.x, first.y + shift);
         const [endX] = apply(placed, last.x, last.y + shift);
         noteUnpainted(paint, request.domPath, ctx.note);

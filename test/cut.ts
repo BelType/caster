@@ -116,3 +116,13 @@ export function wordsOf(printed: Printed): string[] {
   const doc = mupdf.Document.openDocument(printed.bytes, 'application/pdf');
   return Array.from({ length: doc.countPages() }, (_, i) => doc.loadPage(i).toStructuredText('preserve-whitespace').asText().replace(/\s+/g, ' ').trim());
 }
+
+/** Page 1's characters as a reader extracts them, each with where it starts and ends in points from the top left, and its font's name. */
+export function charsOf(printed: Printed): { char: string; x: number; right: number; baseline: number; font: string }[] {
+  if (!printed.bytes) throw new Error(`refused: ${printed.refused}`);
+  const chars: ReturnType<typeof charsOf> = [];
+  mupdf.Document.openDocument(printed.bytes, 'application/pdf').loadPage(0).toStructuredText('preserve-whitespace').walk({
+    onChar: (char, origin, font, _size, quad) => { chars.push({ char, x: origin[0], right: quad[2], baseline: origin[1], font: font.getName() }); },
+  });
+  return chars;
+}

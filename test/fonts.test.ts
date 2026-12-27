@@ -19,6 +19,7 @@ import { buildToUnicode } from '../src/fonts/toUnicode.ts';
 import { sha256Hex, textColumns } from '../src/displayList/build.ts';
 import { sha256Bytes } from '../src/sha256.ts';
 import { matchFace } from '../src/fonts/fontResolve.ts';
+import { charsOf, cutAndPrint, SMALL_PAGE } from './cut.ts';
 import { inPage } from './inPage.ts';
 import { programStats, sfntEntries } from '../src/fonts/fontProgram.ts';
 import { loadSubsetter, subsetFace } from '../src/fonts/hbSubset.ts';
@@ -400,4 +401,12 @@ test('a family split by unicode-range is one composite face, and where ranges ov
   assert.deepEqual(answer.one, [['ABab', 'only']]);
   // The first available font is the one that holds the space.
   assert.deepEqual(answer.space, ['low', 'low']);
+});
+
+test('a run in a fallback face stands on the line’s baseline, the first available font’s', async () => {
+  const printed = await cutAndPrint(readFileSync(new URL('../fixtures/faces/fallback.html', import.meta.url), 'utf8'), SMALL_PAGE);
+  const drawn = charsOf(printed);
+  assert.equal(drawn.map((c) => c.char).join(''), 'xxαxx');
+  assert.notEqual(drawn[2].font, drawn[0].font, 'the alpha is set in the fallback face');
+  for (const c of drawn) assert.ok(Math.abs(c.baseline - drawn[0].baseline) <= 0.01, `"${c.char}" stands at ${c.baseline}, the line at ${drawn[0].baseline}`);
 });

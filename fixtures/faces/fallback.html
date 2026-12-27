@@ -1,0 +1,7 @@
+<!-- Spec 003, requirement 11: the first face has no Greek alpha, so the fallback face, whose ascent is declared taller, paints it, on the line's baseline. `test/fonts.test.ts` prints it. -->
+<style>
+@font-face { font-family: First; src: url(/fixtures/specimen/fonts/CrimsonText-Regular.ttf); }
+@font-face { font-family: Second; src: url(/fixtures/specimen/fonts/JetBrainsMono-Regular.ttf); ascent-override: 130%; }
+p { font: 20px/40px First, Second; }
+</style>
+<p>xx&#945;xx</p>
