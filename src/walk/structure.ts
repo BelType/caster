@@ -26,6 +26,7 @@ import { backgroundUrlOf, currentSourceOf } from '../host/gateway.ts';
 import { readHint } from '../colour/colorHints.ts';
 import { paintsDecoration } from '../vectors/cssBoxes.ts';
 import { SHAPE_ATTRIBUTE } from '../vectors/listMarkers.ts';
+import { markerOf } from '../adapters/reify.ts';
 import { assignHeaders, scopeNameOf } from './tableHeaders.ts';
 import { buildTableModel, isRepeated, regularityOf, TABLE_FRAGMENT_ATTRIBUTE } from './tableModel.ts';
 import { alphaField, alphaOf, domPathOf, pageRectOf } from '../measure/textMeasure.ts';
@@ -849,12 +850,12 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
     /** A list item: its reified marker the `Lbl`, everything else the `LBody`. */
     const visitAsListItem = (element: Element, parent: StructureNode) => {
         const self = noteLang(element, node('LI', parent, langAttrs(element)));
-        const marker = (element.querySelector('.marker') as HTMLElement|null);
+        const marker = markerOf(element);
         // An empty marker is no marker: `list-style-type: none` makes `adapters/prepare.js`'s counter answer with the empty string, and a `Lbl` owning nothing beside a `/ListNumbering /None` is exactly what v1's rule forbids. A shape marker is empty too, and is a marker all the same: its shape is the content, drawn by `vectors/listMarkers.js`.
         if (marker && isLabelled(marker)) {
             const label = node('Lbl', self);
             ownerByElement.set(marker, label.path);
-            if (marker.hasAttribute(SHAPE_ATTRIBUTE)) shapes.push({ element: (marker as HTMLElement), owner: label.path, domPath: domPathOf(marker, container) });
+            if (marker.hasAttribute(SHAPE_ATTRIBUTE)) shapes.push({ element: marker, owner: label.path, domPath: domPathOf(marker, container) });
         }
         // LBody is implicit: the engine has no element for it, and everything in the item that is not the label belongs to it. Real content inside an LI outside a Lbl has to be inside an LBody (8.2.5.25 t2), so there is no shape in which the item's text can hang off the LI directly.
         const body = node('LBody', self);
@@ -902,7 +903,7 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
      */
     const visitAsTocItem = (element: Element, parent: StructureNode) => {
         const self = noteLang(element, node('TOCI', parent, langAttrs(element)));
-        const marker = (element.querySelector(':scope > .marker') as HTMLElement|null);
+        const marker = markerOf(element);
         if (marker && isLabelled(marker)) {
             const label = node('Lbl', self);
             ownerByElement.set(marker, label.path);
@@ -1082,7 +1083,7 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
         }
         if (mapped === 'L') {
             // A list of plain boxes paints no marker, and `None` is the numbering of a list whose items carry no `Lbl`; a reified marker in an item says otherwise, and then the computed style names the numbering as it does for a `<ul>`.
-            const labelled = [...element.children].some((child) => { const marker = child.querySelector('.marker'); return marker !== null && isLabelled(marker); });
+            const labelled = [...element.children].some((child) => { const marker = markerOf(child); return marker !== null && isLabelled(marker); });
             const listStyle = getComputedStyle(element).listStyleType;
             const listNumbering = labelled ? LIST_NUMBERING[listStyle] : 'None';
             if (!listNumbering) {
@@ -1258,11 +1259,11 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
         if (element.classList.contains('footnote')) {
             const self = noteLang(element, node('FENote', parent, { ...langAttrs(element), noteType: 'Footnote' }));
             // The note's number, the way the `LI` branch below takes an item's: a paginator that lays the note out as `display: list-item` with a `::marker` reading its counter gets that marker reified into a leading `span.marker` (`adapters/reify.js`, its second moment), and the marker is the note's `Lbl`. An empty marker is no marker, for the reason the `LI` branch gives.
-            const marker = (element.querySelector('.marker') as HTMLElement|null);
+            const marker = markerOf(element);
             if (marker && isLabelled(marker)) {
                 const label = node('Lbl', self);
                 ownerByElement.set(marker, label.path);
-                if (marker.hasAttribute(SHAPE_ATTRIBUTE)) shapes.push({ element: (marker as HTMLElement), owner: label.path, domPath: domPathOf(marker, container) });
+                if (marker.hasAttribute(SHAPE_ATTRIBUTE)) shapes.push({ element: marker, owner: label.path, domPath: domPathOf(marker, container) });
             }
             ownerByElement.set(element, self.path);
             // A note laid out as a block owns its own text and is measured as a block, the way an `<li>` is: the belt's relocated footnote is an inline span inside a paragraph and rides that paragraph's measurement, but a paginator's footnote area holds the note as a block of its own (Paged.js: `display: list-item` in `.pagedjs_footnote_area`), and a block nobody measures is a note with no content — its words absent from the file and its destination refused.

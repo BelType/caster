@@ -33,6 +33,10 @@ import { ALGORITHMIC, declaredStyles, spellCounter, type DeclaredStyles } from '
 
 /** The class the guide's engine contract names, and `walk/structure.js`'s `LI` and `FENote` branches look for. */
 export const MARKER_CLASS = 'marker';
+/** Whether an element is a marker span Caster made: told by the attribute, never by the class, which authors write too. */
+export const isMarker = (element: Element) => element.getAttribute(GENERATED_ATTRIBUTE) === 'marker';
+/** An element's own marker span, its direct child; a nested item's is not it. */
+export const markerOf = (element: Element): HTMLElement|null => ([...element.children].find(isMarker) as HTMLElement|undefined) ?? null;
 
 /** The class on a materialised `::before` / `::after`. */
 export const GENERATED_CLASS = 'caster-generated';
@@ -217,7 +221,7 @@ export function reify(doc: Document, { defer = false }: { defer?: boolean; } = {
     const lit = element.getRootNode() === doc;
     if (lit) open(element, style, depth);
     for (const child of flatChildren(element)) {
-      if (child.classList.contains(GENERATED_CLASS) || child.classList.contains(MARKER_CLASS)) apply(view.getComputedStyle(child), depth + 1);
+      if (child.classList.contains(GENERATED_CLASS) || isMarker(child)) apply(view.getComputedStyle(child), depth + 1);
       else walk(child, depth + 1);
     }
     if (lit) close(element, depth);
@@ -305,7 +309,7 @@ export function elementsThatMatter(doc: Document, view: Window, pseudos: Set<Ele
   const elements: Element[] = [];
   for (const element of doc.querySelectorAll('*')) {
     if (!items.has(element) && !mayHold(pseudos, element) && !mayHold(letters, element)) continue;
-    if (element.classList.contains(GENERATED_CLASS) || element.classList.contains(MARKER_CLASS) || isHidden(element)) continue;
+    if (element.classList.contains(GENERATED_CLASS) || isMarker(element) || isHidden(element)) continue;
     for (const pseudo of ['::before', '::after', '::marker']) if (PAINTS_COUNTER.test(view.getComputedStyle(element, pseudo).content)) return null;
     elements.push(element);
   }
@@ -329,7 +333,7 @@ function mayHold(hosts: Set<Element>|null, element: Element) {
  * @throws {CasterError} An `<li>`'s marker this printer cannot express; another list item's becomes a warning instead.
  */
 function markerSpan(view: Window, item: HTMLElement, style: CSSStyleDeclaration, scopes: Scope[], ordinalOf: (item: Element) => number, out: Reification, defer: boolean, writes: (() => void)[], quotes: QuoteState, declared: DeclaredStyles): HTMLElement|null {
-  if (item.querySelector(`:scope > .${MARKER_CLASS}`)) return null;
+  if (markerOf(item)) return null;
   const hangs = style.listStylePosition !== 'inside' && opensWithBlock(view, item);
   const parent = item.parentElement;
   // The list's items are numbered before this item changes `display` on any path, so an item whose marker is hidden still counts, as Blink counts it (the seventh review of the Press round: `none, 2., 3.` printed `none, 1., 2.`).
