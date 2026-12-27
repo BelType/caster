@@ -223,6 +223,8 @@ export function reify(doc: Document, { defer = false }: { defer?: boolean; } = {
     if (lit) close(element, depth);
     // A counter created below this element stays in scope for this element's following siblings, and dies with this element's parent — which is where the walk is now.
     while (scopes.length && scopes[scopes.length - 1].ownerDepth > depth) scopes.pop();
+    // Unless an ancestor already holds its name: then this element's own counter does not reach its following siblings (CSS Lists 3, the inheritance of counters; Chromium).
+    for (let i = scopes.length - 1; i >= 0 && scopes[i]!.ownerDepth === depth; i--) if (scopes.some((outer) => outer.name === scopes[i]!.name && outer.ownerDepth < depth)) scopes.splice(i, 1);
   };
   const alone = elementsThatMatter(doc, view, pseudos, letters);
   if (alone) {

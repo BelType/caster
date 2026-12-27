@@ -195,3 +195,8 @@ test('a running footer that reads an author\'s counter alone waits for the pages
     @page { @bottom-center { content: element(f); font: 12px F; } }`);
   assert.deepEqual(pages.map((page) => page.at(-1)), ['Annex 0', 'Annex 1', 'Annex 2']);
 });
+
+test('a counter a sibling nests does not reach the elements after it, as in Chromium', async () => {
+  const pages = await pageLines('<p>x</p><p class="r">y</p><p>z</p>', `body { counter-reset: s 7; } .r { counter-reset: s 1; } p::before { content: counters(s, ".") " "; }`);
+  assert.deepEqual(pages, [['7 x', '7.1 y', '7 z']]);
+});
