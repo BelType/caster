@@ -10,6 +10,8 @@
  *
  * **`--only <names>`** on `record` prints the named documents alone and adds them to the recorded `corpus.json`, or replaces them there, each entry carrying under `recorded` the commits it was printed at; the other entries and the corpus's own commits are kept. A document joins the corpus this way without the rest being re-recorded.
  *
+ * **An entry marked `"by": "hand"`** is a list no page prints, with its file, written by the writer from a list made by hand. `check` leaves it out and names it, `record` keeps it, `replay --writer forme` carries the mark into the `corpus.json` it writes, and `compare` holds the two files together without a report.
+ *
  * **`replay`** runs in node with no browser: it reads each saved list, checks every blob against its hash, holds it to `validateList`, hands it to `emitStructure` with nothing beside it, and compares the bytes with the recorded file. What differs or throws is a writer that is no longer a function of the list; nothing here fixes it.
  *
  * **`--writer forme`** prints with the Rust writer (Caster's `writer` flag). `replay --writer forme --out <dir>` writes every saved list with the vendored module in node, each twice, into `<dir>`: the files and records `compare` reads, and a `corpus.json` naming them by their SHA-256. `check <dir> --writer forme` then prints the corpus in the page with forme and holds each file to those bytes, so the page and node agree. Under forme no document refuses in the writer, and no file is held to `beltype print`'s, which prints with the default; `record` stays the oracle's.
@@ -315,7 +317,7 @@ function heads(): { caster: string; cicero: string } {
 // ---- the verbs -------------------------------------------------------------------------------------------------------
 
 /** One recorded document, as `corpus.json` lists it: a file's hash and size, or, for a document that `refuses`, the writer's refusal. */
-type Entry = { name: string; why: string; sha256?: string; bytes?: number; refused?: string; options?: Record<string, unknown>; cli?: 'same' | string; list?: { bytes: number; blobs: string[] }; recorded?: { caster: string; cicero: string } };
+type Entry = { name: string; why: string; sha256?: string; bytes?: number; refused?: string; options?: Record<string, unknown>; cli?: 'same' | string; by?: 'hand'; list?: { bytes: number; blobs: string[] }; recorded?: { caster: string; cicero: string } };
 
 async function record(dir: string, listOut: string | null, only: Set<string> | null) {
   fs.mkdirSync(dir, { recursive: true });
@@ -340,8 +342,12 @@ async function record(dir: string, listOut: string | null, only: Set<string> | n
     console.log(`${doc.name.padEnd(18)} ${file ? `${String(file.length).padStart(9)} bytes` : '  refused'}  ${seconds(printed.ms)}${entry.cli ? `  cli: ${entry.cli}` : ''}${entry.list ? `  list ${entry.list.bytes} bytes, ${entry.list.blobs.length} blobs` : ''}`);
   });
   // `--only`: the named documents join the recorded corpus, each carrying the heads it was printed at; the others and the corpus's heads are kept.
-  const was: { caster?: string; cicero?: string; documents: Entry[] } | null = only ? JSON.parse(fs.readFileSync(path.join(dir, 'corpus.json'), 'utf8')) : null;
-  const documents = was ? CORPUS.map((doc) => entries.find((e) => e.name === doc.name) ?? was.documents.find((e) => e.name === doc.name)).filter((e) => e !== undefined) : entries;
+  const corpusFile = path.join(dir, 'corpus.json');
+  const before: { caster?: string; cicero?: string; documents: Entry[] } | null = only || fs.existsSync(corpusFile) ? JSON.parse(fs.readFileSync(corpusFile, 'utf8')) : null;
+  const was = only ? before : null;
+  const printedNow = was ? CORPUS.map((doc) => entries.find((e) => e.name === doc.name) ?? was.documents.find((e) => e.name === doc.name)).filter((e) => e !== undefined) : entries;
+  // No print replaces a hand entry, so every record keeps it.
+  const documents = [...printedNow, ...(before?.documents.filter((e) => e.by === 'hand') ?? [])];
   if (was) for (const entry of entries) entry.recorded = heads();
   fs.writeFileSync(path.join(dir, 'corpus.json'), `${JSON.stringify(was ? { caster: was.caster, cicero: was.cicero, documents } : { ...heads(), documents }, null, 1)}\n`);
   console.log(`recorded ${entries.length} documents into ${dir} in ${seconds(Date.now() - started)}`);
@@ -363,7 +369,9 @@ async function check(dir: string) {
   // A Cicero that moved layout makes the corpus differ with no change in Caster (the stage 0 results of the Rust writer); naming both commits when they moved says where to look first.
   const now = heads();
   if (recorded.caster !== now.caster || recorded.cicero !== now.cicero) console.log(`recorded with caster ${recorded.caster ?? '?'} and cicero ${recorded.cicero ?? '?'}; printing with caster ${now.caster} and cicero ${now.cicero}`);
-  const names = new Set(recorded.documents.map((d) => d.name));
+  const hand = recorded.documents.filter((d) => d.by === 'hand');
+  for (const entry of hand) console.log(`by hand ${entry.name}  no page prints it; left out`);
+  const names = new Set(recorded.documents.filter((d) => !hand.includes(d)).map((d) => d.name));
   const started = Date.now();
   let failures = 0;
   let seen = 0;
@@ -500,7 +508,7 @@ async function replayForme(dir: string, out: string) {
       const file = fixedDated(files[0]);
       fs.writeFileSync(path.join(out, `${entry.name}.pdf`), file);
       fs.writeFileSync(path.join(out, `${entry.name}.records.json`), `${JSON.stringify(records)}\n`);
-      entries.push({ name: entry.name, why: entry.why, sha256: sha256(file), bytes: file.length, ...(entry.options ? { options: entry.options } : {}) });
+      entries.push({ name: entry.name, why: entry.why, sha256: sha256(file), bytes: file.length, ...(entry.options ? { options: entry.options } : {}), ...(entry.by ? { by: entry.by } : {}) });
       const twice = files[0].equals(files[1]);
       if (!twice) failures++;
       console.log(`${entry.name.padEnd(18)} ${String(file.length).padStart(9)} bytes  ${sha256(file).slice(0, 12)}  ${times.map((t) => `${t.toFixed(1)} ms`).join(', ')}${twice ? '' : '  DIFFERS: written twice, two files'}`);

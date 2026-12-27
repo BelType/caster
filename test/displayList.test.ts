@@ -39,7 +39,7 @@ const COMMON = path.dirname(fileURLToPath(import.meta.resolve('@beltype/common/e
 const FONTS = path.join(PACKAGE, 'fixtures', 'specimen', 'fonts');
 const ROADS = path.join(PACKAGE, 'fixtures', 'roads');
 
-type Entry = { name: string; list: { blobs: string[] }; refused?: string };
+type Entry = { name: string; list: { blobs: string[] }; refused?: string; by?: 'hand' };
 /** Every committed list, a refused one among them. */
 const committed: Entry[] = JSON.parse(fs.readFileSync(path.join(LISTS, 'corpus.json'), 'utf8')).documents;
 /** The lists the oracle printed, each beside its file and its report. */
@@ -122,7 +122,8 @@ function recordMembers(list: DisplayList, written: WriterRecords, report?: any) 
 
 test('the records are enough for the report: recordsOf over the writer\'s records, in node, gives every member of each committed report snapshot that the list and the writer decide', { skip: oracleOnly('the snapshots are its own, its font programs\' sizes among them; compare holds forme\'s records to the members the writers share') }, async () => {
   let rows = 0;
-  for (const { name } of corpus) {
+  // A list made by hand has no report.
+  for (const { name } of corpus.filter((e) => e.by !== 'hand')) {
     const list = listOf(name);
     const { records } = await writeList(list);
     const report = JSON.parse(fs.readFileSync(path.join(LISTS, `${name}.report.json`), 'utf8'));
