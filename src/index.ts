@@ -561,6 +561,8 @@ export async function print(input: PrintInput, given: GivenOptions = {}): Promis
       }
     });
     const displayListMs = now() - listStart;
+    // The pages of the file, the appended documents' included, which the measurement never saw.
+    report.timing!.pages = displayList.info.pageCount;
     // The writer reads no DOM, so a refusal of its names the item it was writing (`listItem`); the block is named here, from the origins the list keeps beside it. Either writer is handed the same list and returns the same `WriterResult` (the `writer` flag).
     const emitted = await (options.writer === 'forme' ? writeWithForme(displayList, input.formePort, input.formeKeepsBlobs) : emitStructure(displayList)).catch((error) => {
       if (error instanceof CasterError && error.listItem && error.element === undefined) {
