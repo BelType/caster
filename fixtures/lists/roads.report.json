@@ -91,7 +91,7 @@
    "kind": "black-text",
    "rect": {
     "x": 45.344,
-    "y": 70.781,
+    "y": 65.125,
     "width": 119.047,
     "height": 53.979
    },
@@ -103,7 +103,7 @@
    "kind": "black-text",
    "rect": {
     "x": 50.391,
-    "y": 144.844,
+    "y": 139.188,
     "width": 20.703,
     "height": 16.667
    },
@@ -115,7 +115,7 @@
    "kind": "black-text",
    "rect": {
     "x": 79.921,
-    "y": 144.844,
+    "y": 139.188,
     "width": 32.032,
     "height": 16.667
    },
@@ -127,7 +127,7 @@
    "kind": "black-text",
    "rect": {
     "x": 50.109,
-    "y": 172.031,
+    "y": 166.375,
     "width": 21.125,
     "height": 16.667
    },
@@ -139,7 +139,7 @@
    "kind": "black-text",
    "rect": {
     "x": 79.921,
-    "y": 172.031,
+    "y": 166.375,
     "width": 6.641,
     "height": 16.667
    },
@@ -151,7 +151,7 @@
    "kind": "black-text",
    "rect": {
     "x": 50.109,
-    "y": 199.219,
+    "y": 193.563,
     "width": 21.281,
     "height": 16.667
    },
@@ -163,7 +163,7 @@
    "kind": "black-text",
    "rect": {
     "x": 79.921,
-    "y": 199.219,
+    "y": 193.563,
     "width": 6.641,
     "height": 16.667
    },
@@ -175,7 +175,7 @@
    "kind": "black-text",
    "rect": {
     "x": 45.344,
-    "y": 240.235,
+    "y": 234.579,
     "width": 137.375,
     "height": 24
    },
@@ -187,7 +187,7 @@
    "kind": "black-text",
    "rect": {
     "x": 45.344,
-    "y": 284.828,
+    "y": 279.172,
     "width": 310.063,
     "height": 22.316
    },
@@ -213,7 +213,7 @@
     "x": 26.226,
     "y": 26.226,
     "width": 401.064,
-    "height": 49.564
+    "height": 43.908
    },
    "element": "div[4]",
    "note": "box-shadow drawn as a raster at 300 dpi"
@@ -395,7 +395,7 @@
     "blackTextPolicy": true
    },
    {
-    "path": "Document/P[0]/Link[1]",
+    "path": "Document/P[0]/Reference[0]",
     "target": "fill",
     "resolved": {
      "kind": "rgb",
@@ -416,7 +416,7 @@
     "page": 0
    },
    {
-    "path": "Document/P[0]/Link[1]",
+    "path": "Document/P[0]/Reference[0]",
     "target": "fill",
     "resolved": {
      "kind": "rgb",
@@ -460,7 +460,7 @@
     "blackTextPolicy": true
    },
    {
-    "path": "Document/P[0]/Link[2]",
+    "path": "Document/P[0]/Link[1]",
     "target": "fill",
     "resolved": {
      "kind": "rgb",
@@ -615,7 +615,7 @@
     "text": "Decomposition tem­",
     "rectPt": [
      34.008,
-     274.571005,
+     278.813005,
      85.101,
      12.499995
     ],
@@ -638,7 +638,7 @@
     "text": "perature colonisation",
     "rectPt": [
      34.008,
-     260.579005,
+     264.821005,
      89.285,
      12.499995
     ],
@@ -661,7 +661,7 @@
     "text": "incomprehensibility.",
     "rectPt": [
      34.008,
-     246.58700499999998,
+     250.829005,
      85.582,
      12.499995
     ],
@@ -684,7 +684,7 @@
     "text": "key",
     "rectPt": [
      37.793,
-     219.024005,
+     223.26600499999998,
      15.527000000000001,
      12.499995
     ],
@@ -707,7 +707,7 @@
     "text": "value",
     "rectPt": [
      59.941,
-     219.024005,
+     223.26600499999998,
      24.024,
      12.499995
     ],
@@ -730,7 +730,7 @@
     "text": "one",
     "rectPt": [
      37.582,
-     198.63400499999997,
+     202.876005,
      15.844000000000001,
      12.499995
     ],
@@ -753,7 +753,7 @@
     "text": "1",
     "rectPt": [
      59.941,
-     198.63400499999997,
+     202.876005,
      4.9809999999999945,
      12.499995
     ],
@@ -776,7 +776,7 @@
     "text": "two",
     "rectPt": [
      37.582,
-     178.24300499999998,
+     182.485005,
      15.960999999999999,
      12.499995
     ],
@@ -799,7 +799,7 @@
     "text": "2",
     "rectPt": [
      59.941,
-     178.24300499999998,
+     182.485005,
      4.9809999999999945,
      12.499995
     ],
@@ -822,7 +822,7 @@
     "text": "The last section",
     "rectPt": [
      34.008,
-     141.981,
+     146.223,
      103.03099999999998,
      18
     ],
@@ -845,9 +845,9 @@
     "text": "Text set at",
     "rectPt": [
      34.008,
-     112.208005,
+     116.450005,
      41.906,
-     12.499995
+     12.499994999999986
     ],
     "page": 1,
     "blackTextPolicy": true
@@ -868,7 +868,7 @@
     "text": "sub",
     "rectPt": [
      77.918,
-     109.799335,
+     114.041335,
      12.644999999999996,
      9.916665
     ],
@@ -891,9 +891,9 @@
     "text": "and",
     "rectPt": [
      92.555,
-     112.208005,
+     116.450005,
      16.06599999999999,
-     12.499995
+     12.499994999999986
     ],
     "page": 1,
     "blackTextPolicy": true
@@ -914,9 +914,9 @@
     "text": "super",
     "rectPt": [
      110.625,
-     116.619335,
+     120.86133500000001,
      19.675999999999988,
-     9.916665
+     9.916664999999986
     ],
     "page": 1,
     "blackTextPolicy": true
@@ -937,9 +937,9 @@
     "text": "positions,",
     "rectPt": [
      132.293,
-     112.208005,
+     116.450005,
      41.02699999999999,
-     12.499995
+     12.499994999999986
     ],
     "page": 1,
     "blackTextPolicy": true
@@ -960,9 +960,9 @@
     "text": "emphasis",
     "rectPt": [
      175.313,
-     112.208005,
+     116.450005,
      40.125,
-     12.499995
+     12.499994999999986
     ],
     "page": 1,
     "blackTextPolicy": true
@@ -983,9 +983,9 @@
     "text": "and",
     "rectPt": [
      217.43,
-     112.208005,
+     116.450005,
      16.066000000000003,
-     12.499995
+     12.499994999999986
     ],
     "page": 1,
     "blackTextPolicy": true
@@ -1006,9 +1006,9 @@
     "text": "strong",
     "rectPt": [
      235.5,
-     112.208005,
+     116.450005,
      28.559000000000026,
-     12.499995
+     12.499994999999986
     ],
     "page": 1,
     "blackTextPolicy": true
@@ -1029,9 +1029,9 @@
     "text": ".",
     "rectPt": [
      264.059,
-     112.208005,
+     116.450005,
      2.495999999999981,
-     12.499995
+     12.499994999999986
     ],
     "page": 1,
     "blackTextPolicy": true
@@ -4356,8 +4356,8 @@
     "text": "Decomposition",
     "xPt": 34.008,
     "rightPt": 97.5,
-    "topPt": 287.071,
-    "baselineMeasureTextPt": 276.571,
+    "topPt": 291.313,
+    "baselineMeasureTextPt": 280.813,
     "baselineProbePt": null,
     "baselineProbeBeforePt": null,
     "probeMoved": false,
@@ -4421,8 +4421,8 @@
     "text": "tem­",
     "xPt": 99.492,
     "rightPt": 119.109,
-    "topPt": 287.071,
-    "baselineMeasureTextPt": 276.571,
+    "topPt": 291.313,
+    "baselineMeasureTextPt": 280.813,
     "baselineProbePt": null,
     "baselineProbeBeforePt": null,
     "probeMoved": false,
@@ -4459,8 +4459,8 @@
     "text": "perature",
     "xPt": 34.008,
     "rightPt": 69.797,
-    "topPt": 273.079,
-    "baselineMeasureTextPt": 262.579,
+    "topPt": 277.321,
+    "baselineMeasureTextPt": 266.821,
     "baselineProbePt": null,
     "baselineProbeBeforePt": null,
     "probeMoved": false,
@@ -4509,8 +4509,8 @@
     "text": "colonisation",
     "xPt": 71.789,
     "rightPt": 123.293,
-    "topPt": 273.079,
-    "baselineMeasureTextPt": 262.579,
+    "topPt": 277.321,
+    "baselineMeasureTextPt": 266.821,
     "baselineProbePt": null,
     "baselineProbeBeforePt": null,
     "probeMoved": false,
@@ -4571,8 +4571,8 @@
     "text": "incomprehensibility.",
     "xPt": 34.008,
     "rightPt": 119.59,
-    "topPt": 259.087,
-    "baselineMeasureTextPt": 248.587,
+    "topPt": 263.329,
+    "baselineMeasureTextPt": 252.829,
     "baselineProbePt": null,
     "baselineProbeBeforePt": null,
     "probeMoved": false,
@@ -4657,8 +4657,8 @@
     "text": "key",
     "xPt": 37.793,
     "rightPt": 53.32,
-    "topPt": 231.524,
-    "baselineMeasureTextPt": 221.024,
+    "topPt": 235.766,
+    "baselineMeasureTextPt": 225.266,
     "baselineProbePt": null,
     "baselineProbeBeforePt": null,
     "probeMoved": false,
@@ -4692,8 +4692,8 @@
     "text": "value",
     "xPt": 59.941,
     "rightPt": 83.965,
-    "topPt": 231.524,
-    "baselineMeasureTextPt": 221.024,
+    "topPt": 235.766,
+    "baselineMeasureTextPt": 225.266,
     "baselineProbePt": null,
     "baselineProbeBeforePt": null,
     "probeMoved": false,
@@ -4733,8 +4733,8 @@
     "text": "one",
     "xPt": 37.582,
     "rightPt": 53.426,
-    "topPt": 211.134,
-    "baselineMeasureTextPt": 200.634,
+    "topPt": 215.376,
+    "baselineMeasureTextPt": 204.876,
     "baselineProbePt": null,
     "baselineProbeBeforePt": null,
     "probeMoved": false,
@@ -4768,8 +4768,8 @@
     "text": "1",
     "xPt": 59.941,
     "rightPt": 64.922,
-    "topPt": 211.134,
-    "baselineMeasureTextPt": 200.634,
+    "topPt": 215.376,
+    "baselineMeasureTextPt": 204.876,
     "baselineProbePt": null,
     "baselineProbeBeforePt": null,
     "probeMoved": false,
@@ -4797,8 +4797,8 @@
     "text": "two",
     "xPt": 37.582,
     "rightPt": 53.543,
-    "topPt": 190.743,
-    "baselineMeasureTextPt": 180.243,
+    "topPt": 194.985,
+    "baselineMeasureTextPt": 184.485,
     "baselineProbePt": null,
     "baselineProbeBeforePt": null,
     "probeMoved": false,
@@ -4832,8 +4832,8 @@
     "text": "2",
     "xPt": 59.941,
     "rightPt": 64.922,
-    "topPt": 190.743,
-    "baselineMeasureTextPt": 180.243,
+    "topPt": 194.985,
+    "baselineMeasureTextPt": 184.485,
     "baselineProbePt": null,
     "baselineProbeBeforePt": null,
     "probeMoved": false,
@@ -4861,8 +4861,8 @@
     "text": "The",
     "xPt": 34.008,
     "rightPt": 58.688,
-    "topPt": 159.981,
-    "baselineMeasureTextPt": 144.981,
+    "topPt": 164.223,
+    "baselineMeasureTextPt": 149.223,
     "baselineProbePt": null,
     "baselineProbeBeforePt": null,
     "probeMoved": false,
@@ -4896,8 +4896,8 @@
     "text": "last",
     "xPt": 61.676,
     "rightPt": 85.98,
-    "topPt": 159.981,
-    "baselineMeasureTextPt": 144.981,
+    "topPt": 164.223,
+    "baselineMeasureTextPt": 149.223,
     "baselineProbePt": null,
     "baselineProbeBeforePt": null,
     "probeMoved": false,
@@ -4934,8 +4934,8 @@
     "text": "section",
     "xPt": 88.969,
     "rightPt": 137.039,
-    "topPt": 159.981,
-    "baselineMeasureTextPt": 144.981,
+    "topPt": 164.223,
+    "baselineMeasureTextPt": 149.223,
     "baselineProbePt": null,
     "baselineProbeBeforePt": null,
     "probeMoved": false,
@@ -4981,8 +4981,8 @@
     "text": "Text",
     "xPt": 34.008,
     "rightPt": 51.199,
-    "topPt": 124.708,
-    "baselineMeasureTextPt": 114.208,
+    "topPt": 128.95,
+    "baselineMeasureTextPt": 118.45,
     "baselineProbePt": null,
     "baselineProbeBeforePt": null,
     "probeMoved": false,
@@ -5019,8 +5019,8 @@
     "text": "set",
     "xPt": 53.191,
     "rightPt": 65.625,
-    "topPt": 124.708,
-    "baselineMeasureTextPt": 114.208,
+    "topPt": 128.95,
+    "baselineMeasureTextPt": 118.45,
     "baselineProbePt": null,
     "baselineProbeBeforePt": null,
     "probeMoved": false,
@@ -5054,8 +5054,8 @@
     "text": "at",
     "xPt": 67.617,
     "rightPt": 75.914,
-    "topPt": 124.708,
-    "baselineMeasureTextPt": 114.208,
+    "topPt": 128.95,
+    "baselineMeasureTextPt": 118.45,
     "baselineProbePt": null,
     "baselineProbeBeforePt": null,
     "probeMoved": false,
@@ -5086,8 +5086,8 @@
     "text": "sub",
     "xPt": 77.918,
     "rightPt": 90.563,
-    "topPt": 119.716,
-    "baselineMeasureTextPt": 111.466,
+    "topPt": 123.958,
+    "baselineMeasureTextPt": 115.708,
     "baselineProbePt": null,
     "baselineProbeBeforePt": null,
     "probeMoved": false,
@@ -5121,8 +5121,8 @@
     "text": "and",
     "xPt": 92.555,
     "rightPt": 108.621,
-    "topPt": 124.708,
-    "baselineMeasureTextPt": 114.208,
+    "topPt": 128.95,
+    "baselineMeasureTextPt": 118.45,
     "baselineProbePt": null,
     "baselineProbeBeforePt": null,
     "probeMoved": false,
@@ -5156,8 +5156,8 @@
     "text": "super",
     "xPt": 110.625,
     "rightPt": 130.301,
-    "topPt": 126.536,
-    "baselineMeasureTextPt": 118.286,
+    "topPt": 130.778,
+    "baselineMeasureTextPt": 122.528,
     "baselineProbePt": null,
     "baselineProbeBeforePt": null,
     "probeMoved": false,
@@ -5197,8 +5197,8 @@
     "text": "positions,",
     "xPt": 132.293,
     "rightPt": 173.32,
-    "topPt": 124.708,
-    "baselineMeasureTextPt": 114.208,
+    "topPt": 128.95,
+    "baselineMeasureTextPt": 118.45,
     "baselineProbePt": null,
     "baselineProbeBeforePt": null,
     "probeMoved": false,
@@ -5253,8 +5253,8 @@
     "text": "emphasis",
     "xPt": 175.313,
     "rightPt": 215.438,
-    "topPt": 124.708,
-    "baselineMeasureTextPt": 114.208,
+    "topPt": 128.95,
+    "baselineMeasureTextPt": 118.45,
     "baselineProbePt": null,
     "baselineProbeBeforePt": null,
     "probeMoved": false,
@@ -5303,8 +5303,8 @@
     "text": "and",
     "xPt": 217.43,
     "rightPt": 233.496,
-    "topPt": 124.708,
-    "baselineMeasureTextPt": 114.208,
+    "topPt": 128.95,
+    "baselineMeasureTextPt": 118.45,
     "baselineProbePt": null,
     "baselineProbeBeforePt": null,
     "probeMoved": false,
@@ -5338,8 +5338,8 @@
     "text": "strong",
     "xPt": 235.5,
     "rightPt": 264.059,
-    "topPt": 124.708,
-    "baselineMeasureTextPt": 114.208,
+    "topPt": 128.95,
+    "baselineMeasureTextPt": 118.45,
     "baselineProbePt": null,
     "baselineProbeBeforePt": null,
     "probeMoved": false,
@@ -5382,8 +5382,8 @@
     "text": ".",
     "xPt": 264.059,
     "rightPt": 266.555,
-    "topPt": 124.708,
-    "baselineMeasureTextPt": 114.208,
+    "topPt": 128.95,
+    "baselineMeasureTextPt": 118.45,
     "baselineProbePt": null,
     "baselineProbeBeforePt": null,
     "probeMoved": false,
@@ -5469,8 +5469,8 @@
        "kids": []
       },
       {
-       "tag": "Link",
-       "path": "Document/P[0]/Link[1]",
+       "tag": "Reference",
+       "path": "Document/P[0]/Reference[0]",
        "pg": 0,
        "mcids": [
         {
@@ -5487,7 +5487,7 @@
       },
       {
        "tag": "Link",
-       "path": "Document/P[0]/Link[2]",
+       "path": "Document/P[0]/Link[1]",
        "pg": 0,
        "mcids": [
         {
@@ -5834,7 +5834,7 @@
    {
     "structParent": 3,
     "page": 0,
-    "ownerPath": "Document/P[0]/Link[1]",
+    "ownerPath": "Document/P[0]/Reference[0]",
     "href": "#last",
     "contents": "to the last section",
     "rectPt": [
@@ -5865,7 +5865,7 @@
    {
     "structParent": 4,
     "page": 0,
-    "ownerPath": "Document/P[0]/Link[2]",
+    "ownerPath": "Document/P[0]/Link[1]",
     "href": "../cast/index.html",
     "contents": "relative to the document",
     "rectPt": [
@@ -5961,9 +5961,9 @@
      "Document/P[0]",
      "Document/P[0]/Link[0]",
      "Document/P[0]",
-     "Document/P[0]/Link[1]",
+     "Document/P[0]/Reference[0]",
      "Document/P[0]",
-     "Document/P[0]/Link[2]",
+     "Document/P[0]/Link[1]",
      "Document/P[0]",
      "Document/P[1]",
      "Document/P[2]",
@@ -6011,11 +6011,15 @@
    },
    {
     "tag": "Link",
-    "count": 3
+    "count": 2
    },
    {
     "tag": "P",
     "count": 6
+   },
+   {
+    "tag": "Reference",
+    "count": 1
    },
    {
     "tag": "Span",
@@ -6077,7 +6081,7 @@
    "level": 2,
    "depth": 1,
    "page": 1,
-   "topPt": 159.981,
+   "topPt": 164.223,
    "count": 0
   }
  ],
@@ -6090,7 +6094,7 @@
    "page": 0
   },
   {
-   "ownerPath": "Document/P[0]/Link[1]",
+   "ownerPath": "Document/P[0]/Reference[0]",
    "href": "#last",
    "kind": "internal",
    "action": "Dest",
@@ -6098,11 +6102,11 @@
    "targetId": "last",
    "destPage": 1,
    "destLeftPt": 34.008,
-   "destTopPt": 159.981,
+   "destTopPt": 164.223,
    "destStructPath": "Document/H2[0]"
   },
   {
-   "ownerPath": "Document/P[0]/Link[2]",
+   "ownerPath": "Document/P[0]/Link[1]",
    "href": "../cast/index.html",
    "kind": "external",
    "action": "URI",
@@ -6595,17 +6599,17 @@
    "artifact": true,
    "geometry": [
     19.669,
-    283.314,
+    287.557,
     300.798,
-    37.173
+    32.931
    ],
    "ctm": [
     300.798,
     0,
     0,
-    37.173,
+    32.931,
     19.669,
-    283.314
+    287.557
    ],
    "reason": "box-shadow rgba(0, 0, 0, 0.4) 0px 3.77953px 11.3386px 0px on div[4]: a blur PDF has no operator for",
    "feature": "box-shadow",
@@ -6623,9 +6627,9 @@
    "artifact": true,
    "geometry": [
     34.008,
-    233.598,
+    237.841,
     87.539,
-    234.348
+    238.591
    ],
    "evenOdd": false,
    "params": {
@@ -6647,9 +6651,9 @@
    "artifact": true,
    "geometry": [
     34.008,
-    213.208,
+    217.45,
     87.539,
-    213.958
+    218.2
    ],
    "evenOdd": false,
    "params": {
@@ -6671,9 +6675,9 @@
    "artifact": true,
    "geometry": [
     34.008,
-    192.817,
+    197.059,
     87.539,
-    193.567
+    197.809
    ],
    "evenOdd": false,
    "params": {
@@ -6695,9 +6699,9 @@
    "artifact": true,
    "geometry": [
     34.008,
-    172.427,
+    176.669,
     87.539,
-    173.177
+    177.419
    ],
    "evenOdd": false,
    "params": {
@@ -6719,9 +6723,9 @@
    "artifact": true,
    "geometry": [
     34.008,
-    172.802,
+    177.044,
     34.758,
-    233.973
+    238.216
    ],
    "evenOdd": false,
    "params": {
@@ -6743,9 +6747,9 @@
    "artifact": true,
    "geometry": [
     56.367,
-    172.802,
+    177.044,
     57.117,
-    233.973
+    238.216
    ],
    "evenOdd": false,
    "params": {
@@ -6767,9 +6771,9 @@
    "artifact": true,
    "geometry": [
     86.789,
-    172.802,
+    177.044,
     87.539,
-    233.973
+    238.216
    ],
    "evenOdd": false,
    "params": {
@@ -7169,7 +7173,7 @@
      "declaredBy": "table[0]/thead[0]/tr[0]/th[0]",
      "rectPx": [
       45.344,
-      141.078,
+      135.422,
       71.375,
       1
      ],
@@ -7214,7 +7218,7 @@
      "declaredBy": "table[0]/thead[0]/tr[0]/th[0]",
      "rectPx": [
       45.344,
-      168.266,
+      162.609,
       71.375,
       1
      ],
@@ -7271,7 +7275,7 @@
      "declaredBy": "table[0]/tbody[0]/tr[0]/td[0]",
      "rectPx": [
       45.344,
-      195.453,
+      189.797,
       71.375,
       1
      ],
@@ -7316,7 +7320,7 @@
      "declaredBy": "table[0]/tbody[0]/tr[1]/td[0]",
      "rectPx": [
       45.344,
-      222.641,
+      216.984,
       71.375,
       1
      ],
@@ -7361,7 +7365,7 @@
      "declaredBy": "table[0]/thead[0]/tr[0]/th[0]",
      "rectPx": [
       45.344,
-      141.578,
+      135.922,
       1,
       81.563
      ],
@@ -7406,7 +7410,7 @@
      "declaredBy": "table[0]/thead[0]/tr[0]/th[0]",
      "rectPx": [
       75.156,
-      141.578,
+      135.922,
       1,
       81.563
      ],
@@ -7439,7 +7443,7 @@
      "declaredBy": "table[0]/thead[0]/tr[0]/th[1]",
      "rectPx": [
       115.719,
-      141.578,
+      135.922,
       1,
       81.563
      ],
@@ -7492,5 +7496,5 @@
    "source": "element"
   }
  ],
- "bytes": 174974
+ "bytes": 173485
 }

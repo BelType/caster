@@ -319,7 +319,7 @@ export async function print(input: PrintInput, given: GivenOptions = {}): Promis
     // The image bytes, before the measurement rather than after it. The order of `coordinates-and-pages.md` (E10) puts everything that is not a measurement outside the neutralised window, and this is outside it in both directions: fetching reads no layout at all. It has to happen first because only the file says what an image's stored pixel size and EXIF orientation are — `naturalWidth` is the size after the engine applied the orientation, so a sideways-stored JPEG measured from the DOM was placed with the identity orientation and printed on its side, with the file's own tag in the report saying otherwise.
     const imageBytes = await fetchImages(walk.images, gateway);
     // A facsimile (DESIGN.md S80) is a page of another PDF: fetched, opened and refused here, before the measurement, because the measurement places it by the page's own size.
-    const facsimiles = await loadFacsimiles(walk.images, gateway);
+    const facsimiles = await loadFacsimiles(walk.images, gateway, report.warnings);
     // An appended document is fetched, opened and refused here too, before the list; its page label is the author's, declared on the object (FR-015).
     const appended = await loadAppended(aside, gateway, accessible !== 'none');
     for (const source of appended) report.warnings.push(...source.warnings);

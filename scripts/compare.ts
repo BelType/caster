@@ -628,7 +628,7 @@ export async function compare(lists: string, dir: string, onlyArg: string | null
   const { recordsOf } = await import('../src/displayList/records.ts');
   await load(['pdf', 'fontkit', 'hbSubset', 'fastPng']);
   await loadSubsetter();
-  const corpus: { documents: { name: string; list?: { blobs: string[] }; refused?: string }[] } = JSON.parse(fs.readFileSync(path.join(lists, 'corpus.json'), 'utf8'));
+  const corpus: { documents: { name: string; list?: { blobs: string[] }; refused?: string; by?: 'hand' }[] } = JSON.parse(fs.readFileSync(path.join(lists, 'corpus.json'), 'utf8'));
   let failed = 0;
   let compared = 0;
   for (const entry of corpus.documents) {
@@ -669,8 +669,8 @@ export async function compare(lists: string, dir: string, onlyArg: string | null
     const yaprText = viewers ? compareChars(yaprWords(viewers[0]), yaprWords(viewers[1])) : null;
     const yaprPixels = viewers ? compareYaprPixels(viewers[0], viewers[1]) : null;
     for (const viewer of viewers ?? []) viewer.free();
-    const report = JSON.parse(fs.readFileSync(path.join(lists, `${entry.name}.report.json`), 'utf8'));
-    const members = compareTreeMembers(recordsOf(list, formeRecords as any), report);
+    // A list made by hand was never printed, so it has no report to hold the records to.
+    const members = entry.by === 'hand' ? { first: null, compared: 'no report, the list is by hand' } : compareTreeMembers(recordsOf(list, formeRecords as any), JSON.parse(fs.readFileSync(path.join(lists, `${entry.name}.report.json`), 'utf8')));
     // The report's note on each image, which `recordsOf` derives from the list and the writer's road: forme's road gives the oracle's notes.
     const notes = (r: Records) => recordsOf(list, r as any).images;
     const imageNotes = isDeepStrictEqual(notes(oracleRecords), notes(formeRecords)) ? null : `oracle ${JSON.stringify(notes(oracleRecords)).slice(0, 300)}, forme ${JSON.stringify(notes(formeRecords)).slice(0, 300)}`;
@@ -684,7 +684,7 @@ export async function compare(lists: string, dir: string, onlyArg: string | null
       ...(families ? [] : [`pixels: ${pixels.first ?? 'within the lines'}; per page, largest difference and share past ${PIXEL_NEAR}: ${pixels.pages.map((q, i) => `${i + 1}: ${q.max} ${(q.share * 100).toFixed(4)} %${q.max > 0 ? ` at ${q.at[0]},${q.at[1]}` : ''}`).join('; ')}`]),
       ...(yaprText && yaprPixels ? [`yapr words: ${yaprText.first ?? `equal, ${yaprText.chars} glyphs, worst ${yaprText.worst.toFixed(4)} pt`}`, `yapr pixels: ${yaprPixels.first ?? 'within the lines'}; ${yaprPixels.pages.map((q, i) => `${i + 1}: ${q.max} ${(q.share * 100).toFixed(4)} %${q.max > 0 ? ` at ${q.at[0]},${q.at[1]}` : ''}`).join('; ')}`] : []),
       `tree: ${tree.first ?? `equal, ${tree.elements} elements, ${tree.lines} lines`}`,
-      `records of the tree: ${members.first ?? `equal to the report snapshot, ${members.compared}`}`,
+      `records of the tree: ${members.first ?? (entry.by === 'hand' ? members.compared : `equal to the report snapshot, ${members.compared}`)}`,
     ].join('\n                   '));
   }
   console.log(`${compared} compared with the oracle, ${failed} with a disagreement`);

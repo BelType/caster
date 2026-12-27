@@ -2,7 +2,7 @@
  * `emit/formeShared.js` — the shared worker a host keeps alive so that forme stays warm across documents' pages: one instance of the glue, a fresh `Writer` for every write, or, for a host that asks it to keep blobs, one kept `Writer`.
  *
  * @remarks
- * A module script for a `SharedWorker` (*a host may keep the writer warm*, S104). Each port answers each message in turn: the first carries the glue's URL and the module's bytes, which are imported and instantiated once (`initSync`) and kept; later messages reuse that instance and their `wasm` is ignored. Every message makes its own `Writer`, hands it the blobs, writes, and frees it in a `finally`, so the worker keeps the compiled code and the instance's memory between writes and never a document's data. The reply is `emit/forme.ts`'s {@link FormeReply}, the file transferred. It imports no module of Caster's but for types, as `formeWorker.ts` does, and for the same reason (a worker has no import map).
+ * A module script for a `SharedWorker` (*a host may keep the writer warm*, S104). Each message is answered on the port it brings (`reply`): the first carries the glue's URL and the module's bytes, which are imported and instantiated once (`initSync`) and kept; later messages reuse that instance and their `wasm` is ignored. Every message makes its own `Writer`, hands it the blobs, writes, and frees it in a `finally`, so the worker keeps the compiled code and the instance's memory between writes and never a document's data. The reply is `emit/forme.ts`'s {@link FormeReply}, the file transferred. It imports no module of Caster's but for types, as `formeWorker.ts` does, and for the same reason (a worker has no import map).
  *
  * **A message marked `keep`** (`emit/forme.ts`'s {@link FormeKeptRequest}, sent when the host passed `formeKeepsBlobs`) is written by one `Writer` kept for the life of the instance, which holds the blobs between writes: the worker answers {@link FormeLacks} with the keys it holds no bytes for, and with `module` where it has no instance and the message brought none, and otherwise writes with `writeKept`, so a blob is hashed by forme on the first write that uses it and not again. A blob that crosses is hashed again, whatever the worker held under its key. The kept blobs are bounded by {@link KEPT_BYTES}, least recently written forgotten first, after each write. A trap drops the instance and the kept writer with it, and the next message is told it lacks everything.
  *
@@ -78,7 +78,7 @@ async function writeKept(data: FormeKeptRequest, reply: (message: FormeReply | F
 scope.onconnect = ({ ports }) => {
   const port = ports[0]!;
   port.onmessage = async ({ data }: MessageEvent<FormeSharedRequest | FormeKeptRequest>) => {
-    const reply = (message: FormeReply | FormeLacks, transfer: Transferable[] = []) => port.postMessage(message, transfer);
+    const reply = (message: FormeReply | FormeLacks, transfer: Transferable[] = []) => data.reply.postMessage(message, transfer);
     if ('keep' in data) return writeKept(data, reply);
     let glue: FormeGlue;
     try {

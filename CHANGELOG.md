@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Two appended documents with a parent field of one full name are refused** (specs/004-list-contract). Only end fields were compared, so two top-level fields of one name reached the file when their end fields differed. The sentence is the one a shared end field gets, and the report's count of fields is unchanged.
+- **A list no writer could write is refused by name** (specs/004-list-contract). `validateList` passed segment or glyph arrays that disagree, a face with no units per em, a form that is not held or is drawn inside itself, a nested raster that is not held, and a facsimile with no file. forme says the same sentence for each. Every committed list passes.
+- **An answer from the shared writer worker reaches only the request that asked for it** (specs/004-list-contract). The page took the next message on the port as its answer, so after a time-out the next print could receive the last one's file. Each request now brings its own port.
+- **A facsimile refuses what it cannot show** (specs/004-list-contract). Only a page's content and resources are copied, so a stamp, a filled form or a visible link vanished from the print and a layer switched off was printed. Both are refused by name. A link that paints nothing does not stop the print, and the report says the page's links do not work on the copy.
+- **One file under two addresses is one form** (specs/004-list-contract). Two facsimiles with the same bytes made the next one take a name already used, and a figure drew another file's page.
+
 ## 0.2.16 — 2026-12-21
 
 - **A long document prints** (2026-12-21, codeberg.org/BelType/caster issue 24). A book of 714 pages and about 224 000 words overflowed the stack with a bare `RangeError` in `measureText`, because the page count spread every segment, paint, image, vector and emoji into one call of `Math.max`, and the engine's argument limit sits between 100 000 and 150 000. It is the fault of issue 2, there in the writer. The page count is now `pageCountOf`, a loop; nine other spreads into a call whose length grows with the document are loops or folds too: the report's warnings, the walk's artifacts, the decoration vectors, the blocks, drawings, images, paints and shapes the walk keeps of a divided block, the first content of a structure element, and the first DOM index under a colour hint. Each yields the same values in the same order; the display list and determinism suites replay the committed lists unchanged. `test/longDocument.test.ts` counts the pages of 300 000 items.

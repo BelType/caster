@@ -182,6 +182,26 @@ test('two appended documents may not share a field name, and a value drawn in a 
   assert.match(loaded.warnings.join('\n'), /draws its fields' values in ABCDEF\+LiberationSans, a subset/);
 });
 
+test('two sources with a parent of one full name and different end fields are refused, and the count of fields stays the end fields\'', async () => {
+  // Every top field under a new parent "form1"; `rename` gives the second source its own names below it.
+  const under = (rename: (name: string) => string) => variant((doc) => {
+    const acro = doc.getForm().acroForm.dict;
+    const fields = acro.lookup(PDFName.of('Fields'), PDFArray);
+    const parent = doc.context.obj({ T: PDFString.of('form1'), Kids: fields.asArray() });
+    const ref = doc.context.register(parent);
+    for (const kid of fields.asArray()) {
+      const dict = doc.context.lookup(kid, PDFDict);
+      dict.set(PDFName.of('T'), PDFString.of(rename(dict.lookup(PDFName.of('T'), PDFString, PDFHexString).decodeText())));
+      dict.set(PDFName.of('Parent'), ref);
+    }
+    acro.set(PDFName.of('Fields'), doc.context.obj([ref]));
+  });
+  const [first, second] = [await under((name) => name), await under((name) => `b${name}`)];
+  const gateway = { getBytes: async (url: string) => ({ bytes: url.endsWith('form-0.pdf') ? first : second, mimeType: 'application/pdf' }) } as unknown as Gateway;
+  assert.equal((await loadAppended([object(0)], gateway, true))[0].fields.length, 4);
+  await assert.rejects(loadAppended([object(0), object(1)], gateway, true), (error: unknown) => error instanceof CasterError && /^caster: the appended document at div\[0\]\/object\[1\] \(https:\/\/example\.test\/form-1\.pdf\) has a field named "form1", and so has the appended document at div\[0\]\/object\[0\]; a field's name is its value's key, so two cannot share one in one file$/.test(error.message));
+});
+
 test('the source\'s RoleMap and IDTree may not clash with the document\'s tree', () => {
   const source = { domPath: 'div[0]/object[0]', roleMap: { Modulo: 'Div' }, ids: ['th-1'] } as unknown as LoadedAppended;
   const elements = [{ type: 'Document', path: 'Document', children: [] }, { type: 'TH', path: 'Document/TH[0]', id: 'th-1', children: [] }] as StructElement[];

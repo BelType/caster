@@ -155,8 +155,9 @@ export async function loadAppended(aside: readonly AsideObject[], gateway: Gatew
       throw refuse(`cannot be read as a PDF: ${error instanceof Error ? error.message : String(error)}`);
     }
     if (doc.isEncrypted) throw refuse('is encrypted; an encrypted file cannot be carried into the print, and the printer asks for no password. Append an unencrypted copy');
-    const loaded = inspect(doc, refuse, tagged, at);
-    for (const name of loaded.fields) {
+    const { parents, ...loaded } = inspect(doc, refuse, tagged, at);
+    // A parent's full name is a key too: two of one name reach the file as two fields of one name.
+    for (const name of [...loaded.fields, ...parents]) {
       const owner = owners.get(name);
       if (owner !== undefined) throw refuse(`has a field named ${JSON.stringify(name)}, and so has the appended document at ${owner}; a field's name is its value's key, so two cannot share one in one file`);
       owners.set(name, object.domPath);
@@ -169,7 +170,7 @@ export async function loadAppended(aside: readonly AsideObject[], gateway: Gatew
 }
 
 /** What {@link loadAppended} reads off an opened source, and its refusals; `at` names the element in a warning. */
-function inspect(doc: PDFDocument, refuse: (why: string) => CasterError, tagged: boolean, at: string): Pick<LoadedAppended, 'fields'|'tuRepairs'|'sigRepairs'|'contentsRepairs'|'unsigned'|'roleMap'|'ids'|'classMap'|'dests'|'warnings'> {
+function inspect(doc: PDFDocument, refuse: (why: string) => CasterError, tagged: boolean, at: string): Pick<LoadedAppended, 'fields'|'tuRepairs'|'sigRepairs'|'contentsRepairs'|'unsigned'|'roleMap'|'ids'|'classMap'|'dests'|'warnings'> & { parents: Set<string> } {
   const { PDFDict, PDFArray, PDFName, PDFStream, PDFString, PDFHexString } = capability('pdf');
   const context = doc.context;
   const key = (name: string) => PDFName.of(name);
@@ -191,6 +192,7 @@ function inspect(doc: PDFDocument, refuse: (why: string) => CasterError, tagged:
   }
 
   const fields: string[] = [];
+  const parents = new Set<string>();
   let tuRepairs = 0;
   let sigRepairs = 0;
   let contentsRepairs = 0;
@@ -219,7 +221,7 @@ function inspect(doc: PDFDocument, refuse: (why: string) => CasterError, tagged:
     // A kid with a /T is a field of its own; a kid without one is this field's widget.
     const subfields = children.filter((kid) => kid.has(key('T')));
     for (const kid of subfields) visit(kid, name, { ft, da });
-    if (subfields.length > 0) return;
+    if (subfields.length > 0) { if (name !== '') parents.add(name); return; }
     fields.push(name);
     const widgets = String(field.get(key('Subtype'))) === '/Widget' ? [field] : children;
     // A signed signature field arrives unsigned: a signature is a hash over the source's bytes and cannot survive the copy, so the writer drops it, draws the widget empty and attaches the signed original (second round, 2026-12-17).
@@ -268,7 +270,7 @@ function inspect(doc: PDFDocument, refuse: (why: string) => CasterError, tagged:
   for (const [name, value] of tree?.lookupMaybe(key('RoleMap'), PDFDict)?.entries() ?? []) roleMap[name.decodeText()] = String(value).replace(/^\//u, '');
   const classMap = (tree?.lookupMaybe(key('ClassMap'), PDFDict)?.keys() ?? []).map((name) => name.decodeText());
   const dests = [...nameTreeKeys(context, catalog.lookupMaybe(key('Names'), PDFDict)?.lookupMaybe(key('Dests'), PDFDict)), ...(catalog.lookupMaybe(key('Dests'), PDFDict)?.keys() ?? []).map((name) => name.decodeText())];
-  return { fields, tuRepairs, sigRepairs, contentsRepairs, unsigned, roleMap, ids: nameTreeKeys(context, tree?.lookupMaybe(key('IDTree'), PDFDict)), classMap, dests, warnings };
+  return { fields, parents, tuRepairs, sigRepairs, contentsRepairs, unsigned, roleMap, ids: nameTreeKeys(context, tree?.lookupMaybe(key('IDTree'), PDFDict)), classMap, dests, warnings };
 }
 
 /** A number tree's entries, every leaf's, each value looked up as a dictionary. */
