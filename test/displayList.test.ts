@@ -280,7 +280,7 @@ test('the resolver points a destination at the first element under its target wi
   const at = (path: string) => resolved.structure.elements.findIndex((e) => e.path === path);
   assert.deepEqual(resolved.destElement, [at('D/S0/H0'), undefined], 'the Sect has no /Pg; its first child in reading order, the heading, does');
   assert.deepEqual(resolved.linkElement, [at('D/L0'), at('D/L0')]);
-  assert.deepEqual(resolved.structure.elements[at('D/L0')].children, [{ page: 0, item: 4 }, { link: 1 }], 'one element, two links: the later one is its /OBJR, as the writer always kept it');
+  assert.deepEqual(resolved.structure.elements[at('D/L0')].children, [{ page: 0, item: 4 }, { link: 0 }, { link: 1 }], 'one element, two links: both are its /OBJRs');
   assert.deepEqual(resolved.headingElement, [at('D/S0/H0')]);
   assert.throws(() => resolveStructure(tree, contents, [{ order: 0, owner: 'D/L0', dest: 'D/S1' }], {}, []), /the destination at D\/S1 has no content anywhere under it/);
   assert.throws(() => resolveStructure(tree, contents, [], {}, ['D/S0/Div1']), /the heading at D\/S0\/Div1 was pruned/);

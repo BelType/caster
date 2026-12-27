@@ -528,6 +528,17 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
      *
      * @throws {CasterError} A link with no rectangles, one whose rectangles fall on two pages, or an internal link whose id nothing in the container carries.
      */
+    /** The page and top left corner of the place a link lands on. */
+    const destinationOf = (target: Element) => {
+        const rect = pageRectOf(target.getBoundingClientRect(), containerRect, options.pageIndexOf ? pageIndexOf(target as HTMLElement) : null);
+        return { page: rect.page, xPx: rect.xPx, yPx: rect.yPx };
+    };
+    /** Whether an element has text laid out, which is what an annotation needs. */
+    const shows = (element: Element): boolean => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        return [...range.getClientRects()].some((r) => r.width > 0 && r.height > 0);
+    };
     const linkRects = (anchor: HTMLAnchorElement, ownerPath: string): WalkAnnot => {
         const range = document.createRange();
         range.selectNodeContents(anchor);
@@ -559,10 +570,9 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
             if (!target) {
                 throw new CasterError(`caster: the link at ${ownerPath} points at ${JSON.stringify(href)} and nothing inside the container carries that id; an internal link with no destination is a dead link, not a /URI`);
             }
-            const rect = pageRectOf(target.getBoundingClientRect(), containerRect, options.pageIndexOf ? pageIndexOf(target) : null);
             annot.targetId = targetId;
             // The structure path is filled in after the walk: the target may be further down the document than the link, and the element it becomes does not exist until the walk reaches it.
-            annot.dest = { page: rect.page, xPx: rect.xPx, yPx: rect.yPx, structPath: '' };
+            annot.dest = { ...destinationOf(target), structPath: '' };
             internalTargets.push({ annot, target });
         }
         return annot;
@@ -1601,13 +1611,19 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
             list.length = 0;
             for (const item of out) list.push(item);
         }
+        // A link is live on every page it crosses: each fragment that shows some of it is annotated, all under the one element.
         for (const { element, path } of unrenderedAnchors) {
-            const twin = twinsOf.get(element)?.[0];
-            if (twin) annots.push(linkRects((twin as HTMLAnchorElement), path));
+            for (const twin of twinsOf.get(element) ?? [])
+                if (shows(twin)) annots.push(linkRects((twin as HTMLAnchorElement), path));
         }
     }
     // Every internal destination, resolved now that every element exists: the nearest structure element at or above the target, because a link that points at a styling `div` still has to land somewhere a reader can name.
     for (const { annot, target } of internalTargets) {
+        // A target no page shows has no rectangle: its page and corner are those of the first fragment that has one.
+        if (!target.getClientRects().length) {
+            const shown = (twinsOf.get(target) ?? []).find((twin) => twin.getClientRects().length > 0);
+            if (shown) Object.assign(annot.dest as object, destinationOf(shown));
+        }
         let path = '';
         let fallback = false;
         let node: Element|null = target;
