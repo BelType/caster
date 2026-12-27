@@ -75,3 +75,29 @@ test('a floated picture taller than the page stands in the wrapper from its firs
   }
   assert.ok(Math.abs(tall - 400) <= 3, `${tall} px of the picture`);
 });
+
+// Cicero takes the author's first letter away from a continuation with `all: unset`, so there the letter has only what the element holding it gives it.
+const WRAPPED: [string, string, string][] = [['an <i>', '<p><i>', '</i></p>'], ['an <a>', '<p>x <a href="https://example.org/">', '</a></p>']];
+for (const [name, open, close] of WRAPPED) test(`a page that begins inside ${name} gets no first letter the author did not style`, async () => {
+  const printed = await cutAndPrint(`${open}${words(120).join(' ')}${close}`, SMALL_PAGE);
+  assert.equal(wordsOf(printed).length, 2);
+  once(printed, words(120));
+});
+
+test('an authored ::first-letter inside an <i> is coloured, on the page the paragraph begins on only', async () => {
+  const printed = await cutAndPrint(`<p><i>${words(120).join(' ')}</i></p>`, `${SMALL_PAGE} p::first-letter { color: #f00 }`);
+  once(printed, words(120));
+  const doc = mupdf.Document.openDocument(printed.bytes!, 'application/pdf');
+  const red = Array.from({ length: doc.countPages() }, (_, i) => {
+    const data = doc.loadPage(i).toPixmap(mupdf.Matrix.scale(2, 2), mupdf.ColorSpace.DeviceRGB, false).getPixels();
+    let n = 0;
+    for (let at = 0; at < data.length; at += 3) if (data[at]! > 200 && data[at + 1]! < 80) n++;
+    return n > 0;
+  });
+  assert.deepEqual(red, [true, false]);
+});
+
+for (const [name, open, close] of [['<i>', '<p><i>', '</i></p>'], ['<a>', '<p><a href="https://example.org/">', '</a></p>']] as const) test(`a picture between words in an ${name}, over two pages, prints`, { todo: 'next Cicero' }, async () => {
+  const dot = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  once(await cutAndPrint(`${open}t1 <img src="${dot}" alt="dot" height="400" width="20"> t3${close}`, SMALL_PAGE), ['t1', 't3']);
+});

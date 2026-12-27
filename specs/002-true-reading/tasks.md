@@ -66,12 +66,13 @@ All page tests below use a page of 300 by 260 px with margins of 30 px and lines
 
   Then `askedSource`, the test for `shell` in `pairTrees`, `sliceAbove` in both clips, the slices in `verifyPartitions`, and the nearest ancestor in `visit`. *Proof also: `test/columnSlice.test.ts` stays as it is, and veraPDF passes `ua2` for the `<div>`, the word of 320 px and the link.*
   *Done: `test/slicedBox.test.ts`, both writers. With the next Cicero all pass but "with letters glued to it", which is Cicero's: it cuts the word before the box into single letters over the pages.*
-- [ ] D7. `test/slicedBox.test.ts`, the first letter, under both writers.
+- [x] D7. `test/slicedBox.test.ts`, the first letter, under both writers.
   - `<p><i>` with eighty words, and `<p>x <a href="https://example.org/">` with eighty words, over two pages. *Today refused: "has 1 element children where its twin … has only 0". After, every word once.*
   - `p::first-letter { color: red }` on the same paragraph still colours the first letter, and only on the page where the paragraph begins.
   - **(next Cicero)** `<p><i>t1 <img height="400"> t3</i></p>`, and the same in an `<a>`. *Refused with the next Cicero without this.*
 
   Then the comparison in `firstLetterSpan`.
+  *Done: `test/slicedBox.test.ts`, both writers, with 120 words (80 fit on one page); the two picture cases pass with both Ciceros.*
 
 ## E. Close
 

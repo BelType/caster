@@ -54,7 +54,10 @@ export const FIRST_LETTER_CLASS = { block: 'caster-no-first-letter', letter: 'ca
 /** The `::first-letter` properties whose difference says an author styled it: from the block's own value for one the letter inherits, from the initial value for one it does not, or a block's background would read as a drop capital, and so would the `all: unset` Cicero dresses a resumed piece in. */
 const FIRST_LETTER_SIGNS = ['font-size', 'font-family', 'font-weight', 'font-style', 'color', 'text-transform', 'letter-spacing', 'font-variant-caps'];
 const FIRST_LETTER_INITIALS: [string, string][] = [['float', 'none'], ['vertical-align', 'baseline'], ['background-color', 'rgba(0, 0, 0, 0)'], ['text-decoration-line', 'none']];
-const letterStyled = (letter: CSSStyleDeclaration, block: CSSStyleDeclaration) => FIRST_LETTER_SIGNS.some((property) => letter.getPropertyValue(property) !== block.getPropertyValue(property)) || FIRST_LETTER_INITIALS.some(([property, initial]) => letter.getPropertyValue(property) !== initial);
+const letterStyled = (letter: CSSStyleDeclaration, block: CSSStyleDeclaration, holder: CSSStyleDeclaration = block) => {
+  const own = (property: string, unstyled: string) => { const value = letter.getPropertyValue(property); return value !== unstyled && value !== holder.getPropertyValue(property); };
+  return FIRST_LETTER_SIGNS.some((property) => own(property, block.getPropertyValue(property))) || FIRST_LETTER_INITIALS.some(([property, initial]) => own(property, initial));
+};
 
 /**
  * The class that takes the browser's own marker off a list item, `display: block`.
@@ -641,7 +644,8 @@ function firstLetterSpan(view: Window, element: Element, style: CSSStyleDeclarat
     if (/\S/.test((node as Text).data)) { text = node as Text; break; }
   }
   const match = text ? /^(\s*)(\p{P}*\s*[\p{L}\p{N}\p{S}]\p{M}*\p{P}*)/u.exec(text.data) : null;
-  if (!text || !match) return;
+  // Where the text stands in an inline element, the letter has that element's style before any of its own: a property is the author's only where it differs from both.
+  if (!text || !match || !letterStyled(letter, style, view.getComputedStyle(text.parentElement as Element))) return;
   const span = doc.createElement('span');
   span.className = FIRST_LETTER_CLASS.letter;
   copyStyle(view, span, letter, text.parentElement as Element);
