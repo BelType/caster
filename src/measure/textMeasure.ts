@@ -373,6 +373,8 @@ export type MeasuredSegment = {
   element?: Element;
   /** The faded elements around it (`walk/fade.ts`); absent where there is none. */
   fade?: Fade;
+  /** Where a faded element inside the block paints, which is where its words do. Absent, the block's. */
+  paintIndex?: number;
   /** E9 (`vector-painting.md`): the `text-decoration` in force, propagation resolved. */
   decoration?: TextDecoration;
   letterSpacingPx: number;
@@ -440,6 +442,8 @@ export type MeasuredRun = {
   element?: Element;
   /** The faded elements around it (`walk/fade.ts`); absent where there is none. */
   fade?: Fade;
+  /** As {@link MeasuredSegment.paintIndex}. */
+  paintIndex?: number;
   /** E9 (`vector-painting.md`): the `text-decoration` every segment of the run shares. */
   decoration?: TextDecoration;
   letterSpacingPx: number;
@@ -1037,6 +1041,12 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
         const fade = options.fadeOf?.(element);
         return fade ? { fade } : {};
     };
+    /** …and of a word of `block`: a faded element inside the block makes a stacking context of its own, so its words paint where it does and not with the block's. */
+    const fadedWord = (element: Element, block: Element): { fade?: Fade; paintIndex?: number } => {
+        const { fade } = faded(element);
+        const own = fade && fade.element !== block && block.contains(fade.element) ? paintIndexOf(fade.element, 'content') : undefined;
+        return { ...(fade ? { fade } : {}), ...(own !== undefined ? { paintIndex: own } : {}) };
+    };
     /** The whole block set, so a block's text walk can stop at a descendant block (*a block inside a block is measured once under its nearest owner*, S28). */
     const blockSet = new Set(blocks);
     /** `domPathOf` walks to the container and builds a string per call, and it was being called once per word and once per piece — for a message that is only ever read when something throws. One answer per element. */
@@ -1222,7 +1232,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                             advancePx: metrics.advancePx,
                             usedFont: metrics.usedFont,
                             line: -1,
-                            ...faded(parent),
+                            ...fadedWord(parent, p),
                             ...(chain && !isIdentityMatrix(chain.matrix) ? { chain: chain.matrix } : {}),
                         });
                         continue;
@@ -1278,7 +1288,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                             ...(declaredColor?.color ? { colorHint: declaredColor.color } : {}),
                             ...(declaredColor?.overprint ? { overprint: declaredColor.overprint } : {}),
                             element: parent,
-                            ...faded(parent),
+                            ...fadedWord(parent, p),
                             ...(declaredDecoration ? { decoration: declaredDecoration } : {}),
                             letterSpacingPx,
                             xPx: local ? local.xPx : piece.rect.left - containerRect.left - page * COLUMN_WIDTH_PX,
@@ -1377,7 +1387,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
             windowOf,
             clipped,
             clipsOf: options.pictureClipsOf,
-            faded,
+            faded: fadedWord,
         });
     }
     const vectors: MeasuredVector[] = vectorRequests.map((request) => ({
@@ -1582,6 +1592,7 @@ function groupLines(segments: MeasuredSegment[]): MeasuredLine[] {
                 ...(segment.overprint ? { overprint: segment.overprint } : {}),
                 ...(segment.element ? { element: segment.element } : {}),
                 ...(segment.fade ? { fade: segment.fade } : {}),
+                ...(segment.paintIndex !== undefined ? { paintIndex: segment.paintIndex } : {}),
                 ...(segment.decoration ? { decoration: segment.decoration } : {}),
                 letterSpacingPx: segment.letterSpacingPx,
                 segments: [segment],
@@ -1627,7 +1638,7 @@ export function svgWords(element: SVGTextContentElement, rendered: string): { st
  *
  * @throws {CasterError} The rendered character count disagrees with `getNumberOfChars()`, or no face in the family matches.
  */
-function measureSvgText(request: SvgTextRequest, ctx: { claimed: Set<Text>; container: HTMLElement; containerRect: DOMRect; table: FaceDescriptor[]; paragraphs: MeasuredParagraph[]; segments: MeasuredSegment[]; usedInstances: Map<string,{ instanceKey: string; faceId: string; url: string; coords: Coords; }>; familyOf: (parent: Element,request: FaceRequest) => string; coordsOf: (parent: Element,face: FaceDescriptor) => Coords; domIndex: number; note: Note; fallbackParts: (part: { start: number; end: number; emoji: boolean; text: string }, parent: Element, request: FaceRequest, primary: FaceMatch, primaryCoords: Coords, sizePx: number, features: string[]) => { start: number; end: number; text: string; match: FaceMatch; coords: Coords }[]; windowOf: ReturnType<typeof lineWindows>; clipped: (page: number, topPx: number, heightPx: number, element: Element) => boolean; clipsOf: MeasureOptions['pictureClipsOf']; faded: (element: Element) => { fade?: Fade }; }) {
+function measureSvgText(request: SvgTextRequest, ctx: { claimed: Set<Text>; container: HTMLElement; containerRect: DOMRect; table: FaceDescriptor[]; paragraphs: MeasuredParagraph[]; segments: MeasuredSegment[]; usedInstances: Map<string,{ instanceKey: string; faceId: string; url: string; coords: Coords; }>; familyOf: (parent: Element,request: FaceRequest) => string; coordsOf: (parent: Element,face: FaceDescriptor) => Coords; domIndex: number; note: Note; fallbackParts: (part: { start: number; end: number; emoji: boolean; text: string }, parent: Element, request: FaceRequest, primary: FaceMatch, primaryCoords: Coords, sizePx: number, features: string[]) => { start: number; end: number; text: string; match: FaceMatch; coords: Coords }[]; windowOf: ReturnType<typeof lineWindows>; clipped: (page: number, topPx: number, heightPx: number, element: Element) => boolean; clipsOf: MeasureOptions['pictureClipsOf']; faded: (element: Element, block: Element) => { fade?: Fade; paintIndex?: number }; }) {
     const element = request.element;
     const rendered = (element.textContent ?? '').replace(/\s+/gu, ' ').trim();
     if (rendered === '')
@@ -1766,7 +1777,7 @@ function measureSvgText(request: SvgTextRequest, ctx: { claimed: Set<Text>; cont
             sizePx,
             ...svgInk(paint, request.domPath, ctx.note),
             element,
-            ...ctx.faded(owners[start] ?? element),
+            ...ctx.faded(owners[start] ?? element, element),
             letterSpacingPx,
             xPx: startX - columnOffset,
             rightPx: endX - columnOffset,

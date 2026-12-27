@@ -62,9 +62,11 @@ export async function inTab(head: string, body: string, print: (tab: Page) => Pr
  * @param css - The author's sheet; {@link SMALL_PAGE} is not added.
  * @param flags - `print()`'s flags; the writer is this run's unless one is named.
  * @param beforePrint - JavaScript run in the page after the cut and before Caster measures, to spoil what the engine presented or to read it: its value is `seen`.
+ * @param onCut - Run with the tab once the pages are cut and before Caster measures them, to ask Chromium for its own print of them.
  */
-export const cutAndPrint = (body: string, css: string, flags: Record<string, unknown> = {}, beforePrint = ''): Promise<Printed> =>
-  inTab(`${ciceroEngine.headHtml('/')}<style>${css}</style>`, body, (tab) => tab.evaluate(async ({ flags, beforePrint }) => {
+export const cutAndPrint = (body: string, css: string, flags: Record<string, unknown> = {}, beforePrint = '', onCut?: (tab: Page) => Promise<void>): Promise<Printed> =>
+  inTab(`${ciceroEngine.headHtml('/')}<style>${css}</style>`, body, async (tab) => {
+  const refused = await tab.evaluate(async () => {
     const caster = await import('/_beltype/caster/src/index.js' as string);
     const { rewriteDocumentSheets } = await import('/_beltype/cicero/seam/rewrite-document.js' as string);
     try {
@@ -75,13 +77,26 @@ export const cutAndPrint = (body: string, css: string, flags: Record<string, unk
       await cicero.run({});
       await cicero.settled?.();
       await document.fonts.ready;
+      return undefined;
+    } catch (error) {
+      return String((error as Error).message);
+    }
+  });
+  if (refused !== undefined) return { refused };
+  await onCut?.(tab);
+  return tab.evaluate(async ({ flags, beforePrint }) => {
+    const caster = await import('/_beltype/caster/src/index.js' as string);
+    try {
       const seen = beforePrint ? (0, eval)(beforePrint) : undefined;
-      const { bytes, report } = await caster.print({ document, created: '2026-12-27T00:00:00.000Z' }, flags);
+      // A profile crosses into the page as base64 text.
+      const profile = typeof flags.profile === 'string' ? { profile: Uint8Array.from(atob(flags.profile), (c) => c.charCodeAt(0)) } : {};
+      const { bytes, report } = await caster.print({ document, created: '2026-12-27T00:00:00.000Z' }, { ...flags, ...profile });
       return { base64: (bytes as Uint8Array & { toBase64(): string }).toBase64(), report: JSON.parse(JSON.stringify(report)), seen };
     } catch (error) {
       return { refused: String((error as Error).message) };
     }
-  }, { flags: { writer: WRITER, ...flags }, beforePrint }));
+  }, { flags: { writer: WRITER, ...flags } as Record<string, unknown>, beforePrint });
+  });
 
 /**
  * Print a strip made by hand: each entry of `pages` is one page's HTML, and `rest` stands in the body beside the strip.

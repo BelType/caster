@@ -864,11 +864,12 @@ export function collectCssBoxes(options: CssBoxOptions): CssBoxResult {
 
       if (children.length === 0) return;
 
-      const opacity = Number.parseFloat(style.opacity);
       const blend = blendName(style.mixBlendMode);
+      // The element's `opacity` is the `fade` pair's around everything it paints (`walk/fade.ts`). Only a box with a blend mode of its own keeps it here, faded and blended as one group.
+      const opacity = blend === 'Normal' ? 1 : Number.parseFloat(style.opacity);
       const bbox = bboxOf(children);
       const node: VectorNode =
-        children.length === 1 && opacity >= 1 && blend === 'Normal'
+        children.length === 1 && blend === 'Normal'
           ? { ...children[0], clips: [...clips, ...children[0].clips], ...(chainCm ? { cm: chainCm } : {}) }
           : {
               ...emptyNodeCommon(domPath, 'box'),
@@ -878,12 +879,8 @@ export function collectCssBoxes(options: CssBoxOptions): CssBoxResult {
               bboxPt: bbox,
               opacity: Number.isFinite(opacity) ? opacity : 1,
               blend,
-              // Whenever the group is not fully opaque, and not only when it has more than one child. A `/ca` on a single child sets the non-stroking alpha alone, so `opacity: .5` on a box with an outline drew the outline opaque; and it replaces the child's own alpha rather than multiplying it, so `rgba(0,0,0,.5)` under `opacity: .5` painted at a half instead of a quarter. A transparency group composites once, which is what the property means.
-              forceForm: (Number.isFinite(opacity) && opacity < 1) || blend !== 'Normal',
-              formReason:
-                blend !== 'Normal'
-                  ? `mix-blend-mode: ${style.mixBlendMode} makes the box a transparency group`
-                  : `opacity ${style.opacity} over ${children.length} painting children`,
+              forceForm: blend !== 'Normal',
+              formReason: blend !== 'Normal' ? `mix-blend-mode: ${style.mixBlendMode} makes the box a transparency group` : '',
               ...(chainCm ? { cm: chainCm } : {}),
             };
 
@@ -1361,7 +1358,7 @@ export function textDecorationVectors(lines: readonly { page: number; baselinePx
           ...(run.fade ? { fade: run.fade } : {}),
           domPath,
           // Half a step after the text it decorates, so the line goes on top.
-          paintIndex: paintIndexOfParagraph(line.paragraph) + 0.5,
+          paintIndex: (run.paintIndex ?? paintIndexOfParagraph(line.paragraph)) + 0.5,
           page: line.page,
           node: {
             ...emptyNodeCommon(domPath, `decoration:${kind}`),
@@ -1407,5 +1404,6 @@ export type TextRunForDecoration = {
   element?: Element;
   decoration?: TextDecoration;
   fade?: Fade;
+  paintIndex?: number;
   segments: readonly { xPx: number, rightPx: number }[];
 };

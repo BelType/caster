@@ -24,6 +24,7 @@ import { glyphAdvance } from '../fonts/hbShaper.ts';
 import { shaperVariations } from '../fonts/axisMap.ts';
 import { pageGeometryFor, xToPt, yToPt } from '../coordinates/pageGeometry.ts';
 import { pageLabelRuns } from '../emit/pageLabels.ts';
+import type { Fade } from '../walk/fade.ts';
 import { scopeNameOf } from '../walk/tableHeaders.ts';
 import { PX_TO_PT, round3 } from '../coordinates/units.ts';
 
@@ -109,7 +110,7 @@ const READING_RANKS_PER_PAGE = 1e6;
 export type Interleaved = { domIndex: number, paintIndex?: number, block?: number, paint?: MeasuredPaint, image?: MeasuredImage, vector?: MeasuredVector };
 
 /** One thing a page paints, tagged by what it is, before it becomes an item. */
-export type Unit = { domRank: number } & ({ kind: 'run', owner: string, line: MeasuredLine, lineIndex: number, runInLine: number }
+export type Unit = { domRank: number, base?: number } & ({ kind: 'run', owner: string, line: MeasuredLine, lineIndex: number, runInLine: number }
   | { kind: 'emoji', owner: string, line: MeasuredLine, lineIndex: number, emoji: MeasuredEmoji }
   | { kind: 'paint', owner: string, paint: MeasuredPaint }
   | { kind: 'image', owner: string, image: MeasuredImage }
@@ -121,7 +122,50 @@ export type Group = {
   /** The group's place in reading order across the whole document: page-major, then the DOM rank of the item the group came from, then the group's own position within that item. It is deliberately not the emission counter, because under `paintOrder: 'css'` the emission order is the painting order and a float's ink is emitted before in-flow text it follows in the document. */
   seq: number;
   units: Unit[];
+  /** The fades the group is painted under. */
+  fade: Fade|null;
 };
+
+/** The fades a unit stands under. */
+function fadeOfUnit(unit: Unit): Fade|null {
+    const held = unit.kind === 'run' ? unit.line.runs[unit.runInLine] : unit.kind === 'emoji' ? unit.emoji : unit.kind === 'paint' ? unit.paint : unit.kind === 'image' ? unit.image : unit.vector;
+    return held.fade ?? null;
+}
+
+/** Whether any of the chain is at zero opacity. */
+function atZero(fade: Fade|null): boolean {
+    for (let at = fade; at; at = at.parent)
+        if (at.opacity === 0)
+            return true;
+    return false;
+}
+
+/** The pairs a unit is painted inside. A run at zero is invisible text and needs none of its own: it keeps the ones outside the outermost zero. */
+function fadeOfPair(unit: Unit): Fade|null {
+    let fade = fadeOfUnit(unit);
+    if (unit.kind === 'run')
+        for (let at = fade; at; at = at.parent)
+            if (at.opacity === 0)
+                fade = at.parent;
+    return fade;
+}
+
+/**
+ * A page's units in the order they are painted: those of a faded element inside a block move to that element's place (`MeasuredSegment.paintIndex`), and the rest stay. `breaks` are the units that must not join the one before them, since a unit between the two moved away and one marked-content sequence would read them across its place.
+ */
+function paintedOrder(units: Unit[], css: boolean): { painted: Unit[]; breaks: Set<Unit> } {
+    const own = (unit: Unit) => unit.kind === 'run' ? unit.line.runs[unit.runInLine].paintIndex : unit.kind === 'emoji' ? unit.emoji.paintIndex : undefined;
+    const breaks: Set<Unit> = new Set();
+    if (!css || !units.some((unit) => unit.kind === 'run' && own(unit) !== undefined))
+        return { painted: units, breaks };
+    // A unit without a place of its own holds its item's, which the units are already sorted by.
+    const at = units.map((unit) => (unit.kind === 'run' ? own(unit) ?? unit.base : unit.base) ?? Number.MAX_SAFE_INTEGER);
+    units.forEach((unit, i) => {
+        if (i > 0 && at[i] !== at[i - 1])
+            breaks.add(unit);
+    });
+    return { painted: units.map((_, i) => i).sort((a, b) => at[a] - at[b] || a - b).map((i) => units[i]), breaks };
+}
 
 /**
  * A deep copy of a measured record as plain data: arrays and plain objects, finite numbers, strings and booleans.
@@ -567,15 +611,15 @@ export async function buildDisplayList(measurement: MeasureResult, walk: WalkRes
         for (const item of itemsByPage[page]) {
             const domRank = (domRankOf.get(item) as number);
             if (item.paint) {
-                units.push({ kind: 'paint', owner: item.paint.path, paint: item.paint, domRank });
+                units.push({ kind: 'paint', owner: item.paint.path, paint: item.paint, domRank, base: item.paintIndex });
                 continue;
             }
             if (item.vector) {
-                units.push({ kind: 'vector', owner: item.vector.owner, vector: item.vector, domRank });
+                units.push({ kind: 'vector', owner: item.vector.owner, vector: item.vector, domRank, base: item.paintIndex });
                 continue;
             }
             if (item.image) {
-                units.push({ kind: 'image', owner: item.image.path, image: item.image, domRank });
+                units.push({ kind: 'image', owner: item.image.path, image: item.image, domRank, base: item.paintIndex });
                 continue;
             }
             for (const lineIndex of linesByPageAndParagraph.get(`${page}:${item.block}`) ?? []) {
@@ -583,12 +627,12 @@ export async function buildDisplayList(measurement: MeasureResult, walk: WalkRes
                 // E12A (`images.md`): a colour cluster is emitted where it sits on the line, between the words it stands among, so an extractor reads "text emoji text" rather than the words followed by the pictures. Ordering is by the left edge, which is reading order for a left-to-right line and is the only order either side has in common.
                 const onLine: { x: number; unit: Unit; }[] = line.runs.map((run, runInLine) => ({
                     x: Math.min(...run.segments.map((segment) => segment.xPx)),
-                    unit: { kind: 'run', owner: run.owner, line, lineIndex, runInLine, domRank },
+                    unit: { kind: 'run', owner: run.owner, line, lineIndex, runInLine, domRank, base: item.paintIndex },
                 }));
                 for (const cluster of emojiOfLine.get(lineIndex) ?? []) {
                     if (!inputs.emojiRasters?.has(cluster))
                         throw new CasterError(`caster: no raster for the colour cluster ${JSON.stringify(cluster.text)}`);
-                    onLine.push({ x: cluster.xPx, unit: { kind: 'emoji', owner: cluster.owner, line, lineIndex, emoji: cluster, domRank } });
+                    onLine.push({ x: cluster.xPx, unit: { kind: 'emoji', owner: cluster.owner, line, lineIndex, emoji: cluster, domRank, base: item.paintIndex } });
                 }
                 onLine.sort((a, b) => a.x - b.x);
                 for (const entry of onLine)
@@ -603,14 +647,18 @@ export async function buildDisplayList(measurement: MeasureResult, walk: WalkRes
         const readingRank: Map<Unit,number> = new Map([...units.entries()]
             .sort(([leftIndex, left], [rightIndex, right]) => left.domRank - right.domRank || leftIndex - rightIndex)
             .map(([, unit], rank) => [unit, page * READING_RANKS_PER_PAGE + rank]));
-        for (const unit of units) {
+        // At zero opacity paint that means nothing to a reader is left out; words and described pictures stay (spec 003, requirement 4).
+        // The words of a faded element inside a block paint where that element does, under `css`; the reading order was taken above, and does not move.
+        const { painted, breaks } = paintedOrder(units.filter((unit) => unit.kind === 'run' || !unit.owner.startsWith('artifact:') || !atZero(fadeOfUnit(unit))), inputs.paintOrder === 'css');
+        for (const unit of painted) {
             const open = pageGroups[pageGroups.length - 1];
+            const fade = fadeOfPair(unit);
             // Consecutive runs with one owner are one content item, as E5 (`structure-tree.md`) decided. E9 (`vector-painting.md`) adds vectors to that: an inline `<svg>` is one Figure and one MCID however many paths it paints, and a decorated box is one artifact however many sides its border has.
-            if (open && open.owner === unit.owner && joinable(unit.kind) && joinable(open.units[0].kind)) {
+            if (open && open.owner === unit.owner && open.fade === fade && !breaks.has(unit) && joinable(unit.kind) && joinable(open.units[0].kind)) {
                 open.units.push(unit);
                 continue;
             }
-            pageGroups.push({ owner: unit.owner, seq: (readingRank.get(unit) as number), units: [unit] });
+            pageGroups.push({ owner: unit.owner, seq: (readingRank.get(unit) as number), units: [unit], fade });
         }
 
         const items: Item[] = [];
@@ -620,7 +668,26 @@ export async function buildDisplayList(measurement: MeasureResult, walk: WalkRes
             const geometry = pageGeometryFor(page);
             items.push({ kind: 'tag', start: { artifact: { type: 'Page' } } }, { kind: 'shape', owner: '', rect: [0, 0, round3(geometry.widthPt), round3(geometry.heightPt)], fill: { rgb: (background.rgb.map((c) => Math.round((c / 255) * 1000) / 1000) as [number, number, number]) } }, { kind: 'tag', end: true });
         }
+        // The `fade` pairs open and close around the marked content as the chain changes. A stacking context's content is painted in one piece, so under `css` each faded element opens one pair a page.
+        const opened: Fade[] = [];
+        const fadeTo = (fade: Fade|null) => {
+            const chain: Fade[] = [];
+            for (let at = fade; at; at = at.parent)
+                chain.unshift(at);
+            let same = 0;
+            while (same < opened.length && opened[same] === chain[same])
+                same++;
+            while (opened.length > same) {
+                opened.pop();
+                items.push({ kind: 'fade', end: true });
+            }
+            for (const next of chain.slice(same)) {
+                opened.push(next);
+                items.push({ kind: 'fade', start: { opacity: next.opacity, path: next.path } });
+            }
+        };
         for (const group of pageGroups) {
+            fadeTo(group.fade);
             const artifact = artifactByPath.get(group.owner);
             if (artifact) {
                 items.push({
@@ -688,11 +755,14 @@ export async function buildDisplayList(measurement: MeasureResult, walk: WalkRes
                     continue;
                 }
                 const text = textItem(unit.line, unit.runInLine, unit.owner, unit.lineIndex, page);
+                if (atZero(fadeOfUnit(unit)))
+                    text.item.fill = { ...text.item.fill, alpha: 0 };
                 origins[page][items.length] = text.origin;
                 items.push(text.item);
             }
             items.push({ kind: 'tag', end: true });
         }
+        fadeTo(null);
         // E12d (`coordinates-and-pages.md`): the page's own marks, outside everything a reader sees, stroked in the one colourant that reaches every plate.
         const pageMarks = inputs.printMarks?.pages.find((p) => p.page === page);
         const geometry = pageGeometryFor(page);
