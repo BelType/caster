@@ -137,6 +137,8 @@ export type VectorRequest = {
   /** The column the item landed in, which is the PDF page. */
   page: number;
   node: VectorNode;
+  /** Set where the page's edge or a slice wrapper cuts it: what of the page it shows in, for its `Figure`'s box. */
+  cutPt?: [bottom: number, top: number];
 };
 
 /** A vector request with the DOM index the emitter interleaves it on. */

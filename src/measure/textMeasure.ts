@@ -22,6 +22,7 @@ import { inRange, matchFace, matchFaces, requestFor, resolveWord } from '../font
 import { apply, mul } from '../coordinates/matrix.ts';
 import { placeImage } from '../images/imagePlace.ts';
 import { activeFrame, toLocal, toLocalOn, toLocalY } from '../coordinates/frame.ts';
+import { pageGeometryFor, yToPt } from '../coordinates/pageGeometry.ts';
 import { beginChains, invert, inverseRectOf, isIdentityMatrix } from '../coordinates/ctm.ts';
 import { colorKey } from '../colour/colorHints.ts';
 import { isCssColor, parseCssColor } from '../vectors/vector.ts';
@@ -34,7 +35,7 @@ import { fontVariantTags } from './fontVariant.ts';
 import type { CasterErrorContext } from '../errors.ts';
 import type { Coords } from '../fonts/axisMap.ts';
 import type { FaceDescriptor, FaceMatch, FaceRequest } from '../fonts/fontResolve.ts';
-import type { Matrix, PlacedImage } from '../images/imagePlace.ts';
+import type { Matrix, PathSegment, PlacedImage } from '../images/imagePlace.ts';
 import type { PagedRect } from '../coordinates/frame.ts';
 import type { ChainContext } from '../coordinates/ctm.ts';
 import type { ElementColor, OverprintMode, ResolvedColor } from '../colour/colorHints.ts';
@@ -185,6 +186,10 @@ export type MeasuredImage = {
   paintIndex?: number;
   page: number;
   placement: PlacedImage;
+  /** The boxes around the picture and the edge of the page, in page points, applied before the placement's own clip. */
+  clips?: ClipSpec[];
+  /** Set where the page's edge or a slice wrapper cuts it: what of the page it shows in, for its `Figure`'s box. */
+  cutPt?: PictureCut['yPt'];
 };
 
 /**
@@ -198,6 +203,34 @@ export type PageClip = { topPx: number; bottomPx: number; sliceTopPx?: number };
 export function aboveClip(area: PageClip, yPx: number, hPx: number): boolean {
   if (area.sliceTopPx !== undefined && yPx < area.sliceTopPx - 0.01) return true;
   return yPx + hPx <= area.topPx + 0.01;
+}
+
+/** What the page and a slice wrapper cut off a picture: the clip in page points, and the same top and foot for the `Figure`'s box. */
+export type PictureCut = { clip: PathSegment[]; yPt: [bottom: number, top: number] };
+
+/**
+ * A picture's part of a page (spec 003, requirement 15): a picture, unlike a line of text, belongs to every page it overlaps, and is cut where it crosses the head (a slice's top, or the page box's) or the foot.
+ *
+ * @param wrapper - The slice wrapper the picture stands in, which clips it on the block axis.
+ * @returns `'out'` where no part of it shows, `null` where all of it does, and otherwise the top and the foot it is cut at. The tolerance is the line rule's, so a picture a hair past the edge gains no clip.
+ */
+export function windowOf(area: PageClip|null, wrapper: { topPx: number; bottomPx: number }|null, yPx: number, hPx: number): 'out'|null|{ topPx: number; bottomPx: number } {
+  const topPx = Math.max(area ? area.sliceTopPx ?? area.topPx : -Infinity, wrapper?.topPx ?? -Infinity);
+  const bottomPx = Math.min(area?.bottomPx ?? Infinity, wrapper?.bottomPx ?? Infinity);
+  if (yPx >= bottomPx - 0.01 || yPx + hPx <= topPx + 0.01) return 'out';
+  return yPx >= topPx - 0.01 && yPx + hPx <= bottomPx + 0.01 ? null : { topPx, bottomPx };
+}
+
+/** {@link windowOf} for one element on one page, with the clip that cuts it: as wide as anything a page holds, since the edges at the sides are not this cut's. */
+export function cutOf(element: Element, containerRect: DOMRect, page: number, area: PageClip|null, yPx: number, hPx: number): 'out'|null|PictureCut {
+  const shell = element.closest('[data-beltype~="shell"]');
+  const wrapper = shell ? pageRectOf(shell.getBoundingClientRect(), containerRect, page) : null;
+  const cut = windowOf(area, wrapper && { topPx: wrapper.yPx, bottomPx: wrapper.yPx + wrapper.hPx }, yPx, hPx);
+  if (cut === 'out' || cut === null) return cut;
+  const { widthPt, heightPt } = pageGeometryFor(page);
+  const top = Math.min(yToPt(cut.topPx, page), 2 * heightPt);
+  const bottom = Math.max(yToPt(cut.bottomPx, page), -heightPt);
+  return { clip: [{ op: 'm', to: [-widthPt, bottom] }, { op: 'l', to: [2 * widthPt, bottom] }, { op: 'l', to: [2 * widthPt, top] }, { op: 'l', to: [-widthPt, top] }, { op: 'h' }], yPt: [bottom, top] };
 }
 
 /**
@@ -1262,12 +1295,12 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
             ...imageIntrinsicsOf(request, index),
             box: request.box,
             page: ownedPage(request.element),
-            within: request.element.closest('[data-beltype~="shell"]')?.getBoundingClientRect(),
             ...(chains ? { transform: chains.transformOf(request.element) } : {}),
             ...(parentChain && !isIdentityMatrix(parentChain.matrix) ? { chain: parentChain.matrix } : {}),
         });
         // R5's clip, applied to a picture rather than to a line (*the raster half of a continuation's drawing*, S42 for the raster, *a drawing inside a continuation was painted on no page*, S40 for the drawing). A straddling block's original carries its whole tail laid out below the cut and only clipped visually, so an image in that tail is expressed against the page its owner was assigned to and lands far below it — off the media box, painted where no reader can see it. The copy the reader sees is inside the continuation clone, which the walk collects now; without both halves the same picture is painted twice, or nowhere.
-        if (clipped(placement.page, placement.contentBoxPx.y, placement.contentBoxPx.h, request.element)) return;
+        const cut = cutOf(request.element, containerRect, placement.page, options.clipToPage?.(placement.page, request.element) ?? null, placement.contentBoxPx.y, placement.contentBoxPx.h);
+        if (cut === 'out') return;
         images.push({
             index,
             path: request.path,
@@ -1277,6 +1310,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                 : {}),
             page: placement.page,
             placement,
+            ...(cut ? { clips: [{ path: cut.clip, evenOdd: false, reason: 'the page cuts it' }], cutPt: cut.yPt } : {}),
         });
     });
     // SVG text goes through the same shaper and the same run model as every other word on the page; only the positions come from a different DOM call.

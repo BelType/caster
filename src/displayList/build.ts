@@ -660,6 +660,7 @@ export async function buildDisplayList(measurement: MeasureResult, walk: WalkRes
                         owner: unit.owner,
                         source: unit.image.index,
                         transform: copy(placement.cm, `image ${unit.image.path} cm`),
+                        ...(unit.image.clips ? { clips: unit.image.clips.map((clip, i) => ({ path: copy(clip.path, `image ${unit.image.path} clip ${i}`), rule: clip.evenOdd ? 'evenodd' as const : 'nonzero' as const })) } : {}),
                         ...(placement.clipPath ? { clip: copy(placement.clipPath, `image ${unit.image.path} clip`) } : {}),
                         interpolate: placement.interpolate,
                     });
@@ -715,10 +716,32 @@ export async function buildDisplayList(measurement: MeasureResult, walk: WalkRes
     }
 
     // A Figure's Layout /BBox is the rectangle its image was painted into, and the only thing that knows it is the measurement, so the builder reads it here and the resolver writes it into the Figure's Layout attribute object.
+    // A `Figure` on one page has the box of what shows there; one that shows on several has none, since no box on one page encloses it (ISO 14289-2, Table B.2).
     const figureBoxes: Record<string,[number,number,number,number]> = {};
+    const figurePages: Map<string,number> = new Map();
+    // The arithmetic is by corners, and an uncut image keeps its placement's own numbers: a rounding here would move the bytes of a file with nothing cut.
+    const boxFigure = (path: string, page: number, [x, y, w, h]: [number,number,number,number], urx: number, ury: number, cut: [number,number]|undefined) => {
+        const first = figurePages.get(path);
+        if (first !== undefined && first !== page) {
+            delete figureBoxes[path];
+            figurePages.set(path, -1);
+            return;
+        }
+        figurePages.set(path, page);
+        if (cut && (y < cut[0] || ury > cut[1])) {
+            [y, ury] = [Math.max(y, cut[0]), Math.min(ury, cut[1])];
+            h = round3(ury - y);
+        }
+        const held = figureBoxes[path];
+        figureBoxes[path] = held
+            ? [Math.min(held[0], x), Math.min(held[1], y), Math.max(held[0] + held[2], urx) - Math.min(held[0], x), Math.max(held[1] + held[3], ury) - Math.min(held[1], y)]
+            : [x, y, w, h];
+    };
     for (const image of measurement.images) {
-        if (walk.images[image.index].tag === 'Figure')
-            figureBoxes[image.path] = image.placement.paintedRectPt;
+        if (walk.images[image.index].tag !== 'Figure')
+            continue;
+        const [x, y, w, h] = image.placement.paintedRectPt;
+        boxFigure(image.path, image.page, [x, y, w, h], x + w, y + h, image.cutPt);
     }
     for (const vector of measurement.vectors) {
         // A Layout /BBox belongs to a Figure. A list marker is painted under its `Lbl`, which has no /BBox to carry (`vectors/listMarkers.js`).
@@ -726,15 +749,7 @@ export async function buildDisplayList(measurement: MeasureResult, walk: WalkRes
             continue;
         // `bboxOf` answers in the node's own space, which is the space *inside* the item's chain `cm`; a Layout /BBox is a rectangle on the page, so a chained figure's box is the axis-aligned box around the four mapped corners.
         const [llx, lly, urx, ury] = pageSpaceBbox(vector.node);
-        const existing = figureBoxes[vector.owner];
-        figureBoxes[vector.owner] = existing
-            ? [
-                Math.min(existing[0], llx),
-                Math.min(existing[1], lly),
-                Math.max(existing[0] + existing[2], urx) - Math.min(existing[0], llx),
-                Math.max(existing[1] + existing[3], ury) - Math.min(existing[1], lly),
-            ]
-            : [llx, lly, urx - llx, ury - lly];
+        boxFigure(vector.owner, vector.page, [llx, lly, urx - llx, ury - lly], urx, ury, vector.cutPt);
     }
 
     // The first line of each path. Every paragraph with the path, not the first: a block the cut fell inside is measured twice — once as the original, once as its continuation clone, both under the element the author wrote — and *a rectangle belongs to the page its node was assigned to* (S27) means the original may keep no line at all when the whole heading fell past the cut. Taking the first paragraph alone found no line and refused a heading the file paints perfectly well.

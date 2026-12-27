@@ -19,12 +19,12 @@
  */
 import { apply, mul, IDENTITY } from '../coordinates/matrix.ts';
 import { RASTER_DPI, bboxOf, periodsFor, unrollGradient } from './cssBoxes.ts';
-import { toPdfMatrix } from '../coordinates/ctm.ts';
+import { invert, toPdfMatrix } from '../coordinates/ctm.ts';
 import { PX_TO_PT } from '../coordinates/units.ts';
 import { pageGeometryFor } from '../coordinates/pageGeometry.ts';
 import { cssShapePath, domMatrix, parsePath, roundedRectPath, shapePath, transformPath } from './pathData.ts';
 import { markerAttributes, markerPlacements, viewBoxMatrix } from './svgMarkers.ts';
-import { aboveClip, domPathOf, featureTagsFor, svgWords, languageOf, refuseMixedDirections } from '../measure/textMeasure.ts';
+import { cutOf, domPathOf, featureTagsFor, svgWords, languageOf, refuseMixedDirections } from '../measure/textMeasure.ts';
 import type { PageClip } from '../measure/textMeasure.ts';
 import { glyphOutline, shapeWord, upemOf } from '../fonts/hbShaper.ts';
 import { shaperVariations } from '../fonts/axisMap.ts';
@@ -209,7 +209,8 @@ export function collectSvg(options: { container: HTMLElement; order: PaintOrder;
     const page = placement.page;
     // R5's clip, applied to a whole drawing rather than to a line (*a drawing inside a continuation was painted on no page*, DESIGN.md S40). A straddling block's original carries its tail laid out below the cut and only clipped, so a drawing in that tail is expressed against the page the block was assigned to and lands far below it — off the media box, painted nowhere anybody can see. The copy the reader sees is inside the continuation clone, which the walk now collects; this is the other half of that, and without it the same drawing would be painted twice.
     const area = options.clipToPage?.(page, root.element) ?? null;
-    if (area && (placement.box.y >= area.bottomPx - 0.01 || aboveClip(area, placement.box.y, placement.box.h))) continue;
+    const cut = cutOf(svg, containerRect, page, area, placement.box.y, placement.box.h);
+    if (cut === 'out') continue;
     const toPage = placement.toPage;
     const clientToLocal = clientToLocalMatrix(page, containerRect);
 
@@ -262,7 +263,7 @@ export function collectSvg(options: { container: HTMLElement; order: PaintOrder;
       ...emptyNodeCommon(root.domPath, 'svg'),
       kind: 'group',
       children,
-      clips: viewport,
+      clips: cut ? [{ path: chain ? transformPath(cut.clip, invert(toPdfMatrix(chain.matrix, pageGeometryFor(page)))) : cut.clip, evenOdd: false, reason: 'the page cuts it' }, ...viewport] : viewport,
       bboxPt: bboxOf(children),
       forceForm: false,
       formReason: '',
@@ -277,6 +278,7 @@ export function collectSvg(options: { container: HTMLElement; order: PaintOrder;
       paintIndex: order.content.get(svg) ?? Number.MAX_SAFE_INTEGER,
       page,
       node,
+      ...(cut ? { cutPt: cut.yPt } : {}),
     });
   }
 
