@@ -29,7 +29,7 @@ import { beginChains, toPdfMatrix } from './coordinates/ctm.ts';
 import { walkStructure, headingBreaks } from './walk/structure.ts';
 import { paintOrderOf } from './walk/paintOrder.ts';
 import { defaultIntrinsics, domPathOf, holdDomPaths, measureText, releaseDomPaths } from './measure/textMeasure.ts';
-import { assertConserved, assertGeneratedConserved, assertNothingBeside } from './measure/conservation.ts';
+import { assertConserved, assertGeneratedConserved, assertNothingBeside, outsideFlow } from './measure/conservation.ts';
 import { assertTiled } from './measure/tiling.ts';
 import { deriveIntervals } from './adapters/intervals.ts';
 import { instanceCoords } from './fonts/axisMap.ts';
@@ -354,8 +354,9 @@ export async function print(input: PrintInput, given: GivenOptions = {}): Promis
       if (!sliceTops.has(shell)) sliceTops.set(shell, toLocalOn(shell.getBoundingClientRect(), page)?.yPx ?? null);
       return sliceTops.get(shell) ?? null;
     };
+    const outside = new Map<Element, boolean>();
     const clipToPage = ( page: number,  element: Element): PageClip | null => {
-      const area = strip.inMargin?.(element) ? null : contentAreas[page] ?? null;
+      const area = strip.inMargin?.(element) || outsideFlow(element, container, outside) ? null : contentAreas[page] ?? null;
       const sliceTopPx = area ? sliceTopOf(page, element) : null;
       return area && sliceTopPx !== null ? { ...area, sliceTopPx } : area;
     };

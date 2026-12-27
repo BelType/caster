@@ -30,6 +30,31 @@ export type RenderedText = {
   rects: DOMRect[];
 };
 
+/** The next box whose `overflow` binds this one: the parent, the containing block of an absolute box, nothing for a fixed one (CSS Overflow 3 §3). */
+export function above(element: Element): Element | null {
+  const view = element.ownerDocument.defaultView ?? window;
+  const { position } = view.getComputedStyle(element);
+  if (position === 'fixed') return null;
+  if (position !== 'absolute') return element.parentElement;
+  if ('offsetParent' in element) return (element as HTMLElement).offsetParent;
+  // An `<svg>` has no `offsetParent`.
+  let up = element.parentElement;
+  while (up && view.getComputedStyle(up).position === 'static') up = up.parentElement;
+  return up;
+}
+
+/** Whether the element is laid out outside the strip's flow, which the cut of a page does not bind: a box fixed to the page, or placed against a box above the flow. */
+export function outsideFlow(element: Element, container: Element, known: Map<Element, boolean> = new Map()): boolean {
+  if (element === container) return false;
+  let answer = known.get(element);
+  if (answer === undefined) {
+    const up = above(element);
+    answer = up === null || outsideFlow(up, container, known);
+    known.set(element, answer);
+  }
+  return answer;
+}
+
 /** Whether a client rectangle is inside R5's clip: it overlaps the page box and the cut, and inside a painted slice it belongs to the page that holds its top, so a line the wrapper's top divides is on one page and not two (*the slice wrapper's clip*, S69). */
 export function inClip(clip: NonNullable<RenderedText['clip']>, rect: DOMRect): boolean {
   return rect.bottom > clip.top && rect.top < clip.bottom && (clip.sliceTop === undefined || rect.top >= clip.sliceTop - 0.01);
@@ -54,6 +79,7 @@ export function renderedTextNodes(strip: PageStrip, skip?: (node: Text) => boole
   // The clip `index.js`'s `clipToPage` reads: the page box at the head, the flow box's bottom at the foot (*R5's head is the page box and its foot is the cut*, S69).
   const clips = strip.pages.map((page) => (page.flowBox ? { top: page.element.getBoundingClientRect().top, bottom: page.flowBox.getBoundingClientRect().bottom } : null));
   const out: RenderedText[] = [];
+  const outside = new Map<Element, boolean>();
   const walker = doc.createTreeWalker(container, NodeFilter.SHOW_TEXT);
   const range = doc.createRange();
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -65,7 +91,7 @@ export function renderedTextNodes(strip: PageStrip, skip?: (node: Text) => boole
     if (!pageElement) continue;
     if (view.getComputedStyle(parent).visibility !== 'visible') continue;
     const page = strip.pageElements.indexOf(pageElement);
-    const clip = strip.inMargin?.(parent) ? null : clips[page] ?? null;
+    const clip = strip.inMargin?.(parent) || outsideFlow(parent, container, outside) ? null : clips[page] ?? null;
     // Inside a painted slice the wrapper's top is the head (*the slice wrapper's clip*, S69).
     const sliceTop = clip ? parent.closest('[data-beltype~="shell"]')?.getBoundingClientRect().top : undefined;
     range.selectNodeContents(text);
