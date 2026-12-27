@@ -189,7 +189,8 @@ export async function embedFacsimiles(context: ImageContext, pdfDoc: PDFDocument
     if (hit) { out[at] = hit; continue; }
     const group = wanted.get(loaded.url) ?? [];
     wanted.set(loaded.url, group);
-    const same = group.find((entry) => entry.hash === hash);
+    // Across every file: one file under two addresses is one form, and the next form takes the next name.
+    const same = [...wanted.values()].flat().find((entry) => entry.hash === hash);
     if (same) same.at.push(at); else group.push({ hash, loaded, at: [at] });
   }
   for (const group of wanted.values()) {
