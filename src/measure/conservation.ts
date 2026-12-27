@@ -124,9 +124,10 @@ export function inClip(clip: NonNullable<RenderedText['clip']>, rect: DOMRect, e
  * And inside the page's own clip, where the engine has one (R5): the page box at the head and the flow box's bottom at the foot (*R5's head is the page box and its foot is the cut*, S69). Cicero lays a straddling block's whole tail out on the page it begins on and clips it at the cut, so every clone of a drawing below a cut has real rectangles on a page that never shows it. The measurement claims such HTML text before it drops it; an SVG `<text>` down there is dropped by the collector before any request exists, so the census asks the geometry instead — both rectangles in viewport space, no conversion — and margin content, which sits outside the flow box by construction (*the margins are lifted into the light DOM*, S57), is exempt.
  *
  * @param skip - Asked first, before any style or rectangle is read: the conservation passes what the blocks claimed, which is nearly everything, so the cost is paid only for the rest.
+ * @param cut - Told of each text that stands whole below its page's foot, which is in none of the answer. A text in a divided box that hides its overflow is not told: what that box hides at its foot is not known on this page.
  * @returns In document order.
  */
-export function renderedTextNodes(strip: PageStrip, skip?: (node: Text) => boolean): RenderedText[] {
+export function renderedTextNodes(strip: PageStrip, skip?: (node: Text) => boolean, cut?: (node: Text, parent: Element, page: number) => void): RenderedText[] {
   const container = strip.strip;
   const { pageElementOf } = strip;
   const doc = container.ownerDocument;
@@ -162,10 +163,20 @@ export function renderedTextNodes(strip: PageStrip, skip?: (node: Text) => boole
       return lineTop(rect.top, rect.height, parent) >= shown.bottom - 0.01 ? shown.bottom <= own!.bottom + 0.01 : shown.top >= (own!.sliceTop ?? own!.top) - 0.01;
     };
     const boxed = rects.filter((rect) => rect.width > 0 && rect.height > 0);
-    if (!boxed.some(presented)) continue;
+    if (!boxed.some(presented)) {
+      if (cut && own && boxed.length > 0 && boxed.every((rect) => lineTop(rect.top, rect.height, parent) >= own.bottom - 0.01) && !inDividedHidingBox(parent, container, view)) cut(text, parent, page);
+      continue;
+    }
     out.push({ node: text, parent, page, clip: own, rects, presented, offPage: !boxed.some(inPage) });
   }
   return out;
+}
+
+function inDividedHidingBox(element: Element, container: Element, view: Window): boolean {
+  for (let up: Element | null = element; up && up !== container; up = above(up)) {
+    if (up.getAttribute('data-beltype')?.split(/\s+/u).includes('split') && view.getComputedStyle(up).overflowY !== 'visible') return true;
+  }
+  return false;
 }
 
 /**

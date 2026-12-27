@@ -45,6 +45,8 @@ export type DerivationNote = {
  *
  * A piece with no answer is not dropped: it becomes a sourceless content interval carrying its own text, so nothing presented is missing from the record, and the conservation of words still asks the DOM about it.
  *
+ * A source none of whose text any page shows, though some of it stands below a page's foot, gets an empty interval, so that the tiling asks for it.
+ *
  * @param options - `origin` defaults to a host's strip, where the carrier is its own source.
  * @returns In page order, then document order within a page.
  */
@@ -59,7 +61,8 @@ export function deriveIntervals(strip: PageStrip, { origin = (_, parent) => ({ s
   const order: (Interval|Piece)[] = [];
   const located: Map<Piece,Interval|null> = new Map<any, any>();
 
-  for (const { node, parent, page, clip, rects, presented } of renderedTextNodes(strip)) {
+  const cut: { node: Text; parent: Element; page: number }[] = [];
+  for (const { node, parent, page, clip, rects, presented } of renderedTextNodes(strip, undefined, (node, parent, page) => cut.push({ node, parent, page }))) {
     const clipEl = strip.pages[page].element;
     if (strip.inMargin?.(parent) || parent.closest(`[${ARTIFACT_ATTRIBUTE}]`) || parent.closest(ARTIFACT_WORD_SELECTOR)) {
       note?.({ what: 'margin', label: 'margin content', parent, node });
@@ -139,6 +142,14 @@ export function deriveIntervals(strip: PageStrip, { origin = (_, parent) => ({ s
       placed.push(interval);
       located.set(piece, interval);
     }
+  }
+
+  const asked = new Set<Element>();
+  for (const { node, parent, page } of cut) {
+    const from = origin(node, parent);
+    if (!('source' in from) || bySource.has(from.source) || asked.has(from.source)) continue;
+    asked.add(from.source);
+    order.push({ ...sourceless(page, parent, 'content', '', strip.pages[page].element), source: from.source });
   }
 
   for (const entry of order) {
