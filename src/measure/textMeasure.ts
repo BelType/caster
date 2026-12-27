@@ -26,6 +26,7 @@ import { beginChains, invert, inverseRectOf, isIdentityMatrix } from '../coordin
 import { colorKey } from '../colour/colorHints.ts';
 import { clusterMetrics, splitForRaster } from './emoji.ts';
 import { hiddenLine, lineTop, lineWindows } from './conservation.ts';
+import { presentedChildren } from '../walk/paintOrder.ts';
 import { CasterError } from '../errors.ts';
 import { fontVariantTags } from './fontVariant.ts';
 
@@ -260,6 +261,8 @@ export type MeasureOptions = {
   clipToPage?: (page: number, element: Element) => PageClip|null;
   /** An already-open chain builder, when the caller opened one itself. From the integration of E9 (`vector-painting.md`) and E10 (`coordinates-and-pages.md`) a vector pass runs *before* the text pass and has to read its rectangles in the same neutralised window: one `beginChains` for the whole export rather than one per module, because a second `beginChains` would capture the transforms the first one had already set to `none` and find no chain at all. The caller owns it; `end()` here is idempotent and restoring it twice is harmless. */
   chains?: ChainContext;
+  /** Every page's flow in page order, which ranks the top-level boxes for the reading order. Absent, the light DOM's order. */
+  presented?: Element[];
   /** The clips an element's overflow imposes on the text it holds, page-local and inside the element's chain (`textClips`, `vectors/cssBoxes.ts`). Absent, no text is clipped. Answers are kept per element and page, so a paragraph of many segments asks once. */
   clipsOf?: (parent: Element, page: number, chain: Matrix|null) => ClipSpec[];
 };
@@ -863,16 +866,21 @@ export function pageRectOf(rect: DOMRect, containerRect: DOMRect, page: number|n
  *
  * @throws {CasterError} An element is not inside the container.
  */
-export function domOrderOf(container: HTMLElement, elements: Element[]): Map<Element,number> {
+export function domOrderOf(container: HTMLElement, elements: Element[], presented: Element[] = []): Map<Element,number> {
     const wanted = new Set(elements);
     const order: Map<Element,number> = new Map<any, any>();
     let next = 0;
-    const walker = document.createTreeWalker(container, NodeFilter.SHOW_ELEMENT);
-    if (wanted.has(container))
-        order.set(container, next++);
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        if (wanted.has((node as Element)))
-            order.set((node as Element), next++);
+    const take = (node: Element) => {
+        if (wanted.has(node))
+            order.set(node, next++);
+    };
+    take(container);
+    // The top-level boxes in the order the pages show them (*the reading order after a divided table*, DESIGN.md S76).
+    for (const top of presentedChildren(container, presented)) {
+        take(top);
+        const walker = document.createTreeWalker(top, NodeFilter.SHOW_ELEMENT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode())
+            take(node as Element);
     }
     for (const element of elements) {
         if (!order.has(element))
@@ -968,7 +976,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
         ...imageRequests.map((i) => i.element),
         ...vectorRequests.map((v) => v.element),
         ...svgTextRequests.map((t) => t.element),
-    ]);
+    ], options.presented);
     // E10 (`coordinates-and-pages.md`): the in-page transforms come off for the whole pass. Layout is unaffected by a transform, so the document underneath is the same document; what changes is that every rectangle read from here to `chains.end()` is the untransformed geometry a CTM chain is expressed against, instead of the axis-aligned box around a rotation.
     const chains: ChainContext|null = options.chains ?? (options.pageElementOf ? beginChains(container, options.pageElementOf) : null);
     const paragraphs: MeasuredParagraph[] = [];
