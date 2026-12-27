@@ -15,6 +15,8 @@ import { decode } from 'fast-png';
 import { launchBrowser } from './launch.ts';
 import { contentType } from '@beltype/common/mime';
 import { WRITER } from './writer.ts';
+import { printStrip, wordsOf } from './cut.ts';
+import { structureOf } from './structureOf.ts';
 
 const PACKAGE = path.dirname(fileURLToPath(new URL('../package.json', import.meta.url)));
 const DIST = path.join(PACKAGE, 'dist');
@@ -279,4 +281,16 @@ for (const [name, css, body] of PLACED) test(`an outside marker prints where Bli
   const [item] = await markerColumns(pageWith(css, body));
   assert.ok(Number.isFinite(item!.native[0]), 'the control: Blink paints a marker beside the item');
   for (const side of [0, 1]) assert.ok(Math.abs(item!.printed[side]! - item!.native[side]!) <= 1, `the file's marker ink spans x ${item!.printed.join(' to ')} px, Blink's ${item!.native.join(' to ')} px`);
+});
+
+// The span Caster makes is told from an author's element by its attribute, not by the class, which authors also write.
+test('an author\'s own .marker does not take the place of the item\'s marker', async () => {
+  const printed = await printStrip(['<ol><li>Use a <span class="marker">highlighter</span> here</li></ol><ul><li><p>Then a <span class="marker">pen</span></p></li></ul>']);
+  assert.deepEqual(wordsOf(printed), ['1. Use a highlighter here Then a pen']);
+  assert.match(await structureOf(printed.bytes!), /L\[LI\[Lbl,LBody\]\],L\[LI\[Lbl,LBody\[P\]\]\]/);
+});
+
+test('an item with no marker does not take the label of an item nested in it', async () => {
+  const printed = await printStrip(['<ul style="list-style-type: none"><li>Outer<ol><li>Inner</li></ol></li></ul>']);
+  assert.match(await structureOf(printed.bytes!), /L\[LI\[LBody\[L\[LI\[Lbl,LBody\]\]\]\]\]/);
 });

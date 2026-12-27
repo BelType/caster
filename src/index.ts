@@ -29,7 +29,7 @@ import { beginChains, toPdfMatrix } from './coordinates/ctm.ts';
 import { walkStructure, headingBreaks } from './walk/structure.ts';
 import { paintOrderOf } from './walk/paintOrder.ts';
 import { defaultIntrinsics, domPathOf, holdDomPaths, measureText, releaseDomPaths } from './measure/textMeasure.ts';
-import { assertConserved, assertGeneratedConserved, assertNothingBeside, outsideFlow } from './measure/conservation.ts';
+import { assertConserved, assertGeneratedConserved, assertNothingBeside, outsideFlow, sliceAbove } from './measure/conservation.ts';
 import { assertTiled } from './measure/tiling.ts';
 import { deriveIntervals } from './adapters/intervals.ts';
 import { instanceCoords } from './fonts/axisMap.ts';
@@ -350,7 +350,7 @@ export async function print(input: PrintInput, given: GivenOptions = {}): Promis
     // Inside a painted slice the wrapper's own clip is the head (*the slice wrapper's clip*, S69).
     const sliceTops = new Map<Element, number | null>();
     const sliceTopOf = (page: number, element: Element) => {
-      const shell = element.closest('[data-beltype~="shell"]');
+      const shell = sliceAbove(element);
       if (!shell) return null;
       if (!sliceTops.has(shell)) sliceTops.set(shell, toLocalOn(shell.getBoundingClientRect(), page)?.yPx ?? null);
       return sliceTops.get(shell) ?? null;

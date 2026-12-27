@@ -26,7 +26,7 @@ const KNOWN_ALONG_THE_LINE: Record<string, string> = {};
 
 /** In the page: how many elements the preparation made, and how many of its reified texts are not visible. */
 const preparedInPage = () => ({
-  prepared: document.querySelectorAll('span.marker, .caster-generated, span.task-state').length,
+  prepared: document.querySelectorAll('span[data-beltype-generated="marker"], .caster-generated, span.task-state').length,
   hidden: Array.from(document.querySelectorAll('.caster-generated')).filter((span) => getComputedStyle(span).visibility !== 'visible').length,
 });
 
