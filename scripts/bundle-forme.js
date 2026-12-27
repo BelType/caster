@@ -53,7 +53,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const wasmOpt = run('wasm-opt', ['--version']);
 
   const registry = path.join(os.homedir(), '.cargo', 'registry', 'src', 'index.crates.io-1949cf8c6b5b557f');
-  run('cargo', ['rustc', '--lib', '--profile', 'wasm', '--target', 'wasm32-unknown-unknown', '--crate-type', 'cdylib'], { RUSTFLAGS: `--remap-path-prefix=${registry}=crates --remap-path-prefix=${FORME}=forme` });
+  run('cargo', ['rustc', '--lib', '--profile', 'wasm', '--target', 'wasm32-unknown-unknown', '--crate-type', 'cdylib'], { RUSTFLAGS: `--remap-path-prefix=${registry}=crates --remap-path-prefix=${FORME}=forme -C link-arg=-zstack-size=4194304` });
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'caster-forme-'));
   try {
     run('wasm-bindgen', ['--target', 'web', '--no-typescript', '--out-dir', work, '--out-name', 'forme', path.join(FORME, 'target', 'wasm32-unknown-unknown', 'wasm', 'forme.wasm')]);
@@ -84,7 +84,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     '',
     `- forme ${tag ? `tag \`${tag}\`, ` : 'untagged, '}commit \`${commit}\`, with its own copies of skrifa, write-fonts, hayro-write and hayro-syntax under \`vendor/\` (\`forme-NOTICE.txt\` says what each changes).`,
     `- ${rustc}; wasm-bindgen ${pinned} (\`--target web --no-typescript\`), the version forme's \`Cargo.lock\` pins; ${wasmOpt}.`,
-    '- The recipe: `cargo rustc --lib --profile wasm --target wasm32-unknown-unknown --crate-type cdylib`, with `RUSTFLAGS` remapping crates.io\'s source folder to `crates` and the checkout to `forme`, then wasm-bindgen, then `wasm-opt -O3 --enable-bulk-memory --enable-nontrapping-float-to-int` on the module. The crate type is named because cargo performs no LTO on a library that is also an `rlib`.',
+    '- The recipe: `cargo rustc --lib --profile wasm --target wasm32-unknown-unknown --crate-type cdylib`, with `RUSTFLAGS` remapping crates.io\'s source folder to `crates` and the checkout to `forme` and linking a stack of 4 MiB (`-C link-arg=-zstack-size=4194304`), then wasm-bindgen, then `wasm-opt -O3 --enable-bulk-memory --enable-nontrapping-float-to-int` on the module. The crate type is named because cargo performs no LTO on a library that is also an `rlib`.',
     `- The module is ${module} bytes and its glue ${glue}, ${module + glue} together, against a budget of ${BUDGET}: the module is built for speed (\`opt-level = 3\`, \`wasm-opt -O3\`), since a server loads it once and keeps it warm (Egildo's ruling of 2026-11-16).`,
     ''
   ];
