@@ -12,6 +12,8 @@ import fs from 'node:fs';
 import * as mupdf from 'mupdf';
 import { cutAndPrint, inTab, SMALL_PAGE, wordsOf } from './cut.ts';
 
+import { treeWords } from './structureOf.ts';
+
 import type { Printed } from './cut.ts';
 
 test('a thing stands under the faded elements around it: nested, in a margin box, and under an SVG ancestor', async () => {
@@ -108,4 +110,15 @@ test('a faded box in a declared CMYK ink is still written in that ink', async ()
   const spaces: string[] = [];
   forms[0]!.get('Resources').get('Shading').forEach((shading) => spaces.push(shading.get('ColorSpace').asName()));
   assert.deepEqual(spaces, ['DeviceCMYK']);
+});
+
+test('the tree reads a faded document as it reads the same document unfaded, and words at zero are extracted and draw nothing', async () => {
+  const { ours } = await both();
+  const open = await cutAndPrint(CASES.replace(/\.fade \{ opacity: \.5; \}/, '').replace(/opacity:0;?/g, ''), SMALL_PAGE, { profile: PROFILE });
+  assert.equal(open.refused, undefined);
+  assert.deepEqual(await treeWords(ours), await treeWords(open));
+  assert.match(wordsOf(ours).join(' '), /Unseen words here\./);
+  // Where the words at zero and the described picture stand, the paper is white.
+  const { words, picture } = means(ours.bytes!, 8, SPOTS[8]!);
+  assert.deepEqual([words, picture], [[255, 255, 255], [255, 255, 255]]);
 });
