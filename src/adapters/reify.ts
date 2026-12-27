@@ -67,9 +67,9 @@ const SUPPRESS_ID = 'caster-generated-style';
  * Properties never copied off a pseudo-element onto the span that replaces it.
  *
  * @remarks
- * `content` is what we are removing, and the counter operations were performed by the walk, not left for the span to repeat. `float`, `position` and the offsets are copied: a pseudo hung by `float: left` or `position: absolute` takes no room in its line, and a span that lost the property that hung it became a block of its own above the clause text (the delibera, 2026-11-02). A pseudo that was in the flow carries `static`, `none` and `auto` for them, which is what the span would have had anyway.
+ * `content` is what we are removing. The counter operations are copied: the suppressed pseudo counts no longer, so the span raises the counters for the browser, the engine and a later walk, which applies them without entering the span. `float`, `position` and the offsets are copied: a pseudo hung by `float: left` or `position: absolute` takes no room in its line, and a span that lost the property that hung it became a block of its own above the clause text (the delibera, 2026-11-02). A pseudo that was in the flow carries `static`, `none` and `auto` for them, which is what the span would have had anyway.
  */
-const NOT_COPIED = new Set(['content', 'counter-reset', 'counter-increment', 'counter-set']);
+const NOT_COPIED = new Set(['content']);
 
 /**
  * A pseudo's computed style, written on the span that replaces it.
@@ -217,8 +217,8 @@ export function reify(doc: Document, { defer = false }: { defer?: boolean; } = {
     const lit = element.getRootNode() === doc;
     if (lit) open(element, style, depth);
     for (const child of flatChildren(element)) {
-      if (child.classList.contains(GENERATED_CLASS) || child.classList.contains(MARKER_CLASS)) continue;
-      walk(child, depth + 1);
+      if (child.classList.contains(GENERATED_CLASS) || child.classList.contains(MARKER_CLASS)) apply(view.getComputedStyle(child), depth + 1);
+      else walk(child, depth + 1);
     }
     if (lit) close(element, depth);
     // A counter created below this element stays in scope for this element's following siblings, and dies with this element's parent — which is where the walk is now.

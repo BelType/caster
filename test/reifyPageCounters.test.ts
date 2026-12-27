@@ -168,3 +168,11 @@ test('the items a page keeps without showing them count nothing and print nothin
   const items = (from: number, to: number, page: number) => Array.from({ length: to - from + 1 }, (_, i) => `${from + i} p${page} w${from + i}`);
   assert.deepEqual(pages, [items(1, 10, 1), items(11, 14, 2)]);
 });
+
+test('a counter raised on a ::before is raised for what reads it later', async () => {
+  const pages = await pageLines('<h2>one</h2><p class="x">a</p><h2 class="next">two</h2><p class="x">b</p>', `
+    body { counter-reset: s; } h2 { font: inherit; } .next { break-before: page; }
+    h2::before { counter-increment: s; content: counter(s) " "; }
+    .x::after { content: " " counter(s) " p" counter(page); }`);
+  assert.deepEqual(pages, [['1 one', 'a 1 p1'], ['2 two', 'b 2 p2']]);
+});
