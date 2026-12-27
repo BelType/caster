@@ -44,7 +44,7 @@ export type LineWindow = { top: number, bottom: number };
  * @remarks
  * A slice wrapper does not narrow it, nor does a box of one pixel by one, which authors keep for a screen reader. A piece of a divided box does not narrow it at an edge the cut made, so nothing is hidden there without a word.
  */
-export function lineWindows(container: Element): (element: Element) => LineWindow {
+export function lineWindows(container: Element): (element: Element | null) => LineWindow {
   const view = container.ownerDocument.defaultView ?? window;
   const known = new Map<Element, LineWindow>();
   const open = { top: -Infinity, bottom: Infinity };

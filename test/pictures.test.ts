@@ -106,3 +106,30 @@ test('a floated picture that crosses a foot keeps its size and stays in the page
   for (let i = 0; i < doc.countPages(); i++) doc.loadPage(i).toStructuredText('preserve-images').walk({ onImageBlock: (bbox) => heights.push(Math.round(bbox[3] - bbox[1])) });
   assert.ok(heights.length > 0 && heights.every((h) => h === 60), `painted ${heights} pt high`);
 });
+
+const KINDS = ['img', 'svg', 'canvas'];
+const PAINT_CANVAS = "for (const canvas of document.querySelectorAll('canvas')) { const c = canvas.getContext('2d'); c.fillStyle = '#c96'; c.fillRect(0, 0, 100, 300); }";
+
+test('a box hides by its overflow what of a picture stands past it, and a picture it hides whole has no Figure', async () => {
+  const printed = await cutAndPrint(fs.readFileSync(new URL('../fixtures/images/clipped-by-a-box.html', import.meta.url), 'utf8'), SMALL_PAGE, {}, PAINT_CANVAS);
+  assert.equal(printed.refused, undefined);
+  // Each case starts a page of its own, so its box is the first 60 px, or 45 pt, of the page area. The column is 10 px in, where a rounded box's corner takes some rows.
+  const rows = inkRows(printed, 10 * PT + 30 * PT);
+  assert.equal(rows.length, 11);
+  assert.deepEqual(rows.flatMap((page, i) => page.filter((y) => y > 22.5 + 45).map((y) => `page ${i + 1} row ${y}`)), []);
+  for (const [i, page] of rows.entries()) if (i !== 9) assert.ok(page.length >= (i === 10 ? 29 : i >= 6 && i < 9 ? 40 : 43), `page ${i + 1}: ${page.length} rows`);
+  assert.equal(rows[9]!.length, 0, 'under three lines that fill the box');
+  const found = figures(printed.bytes!);
+  assert.deepEqual(Object.keys(found).sort(), [...['auto', 'hidden', 'round'].flatMap((box) => KINDS.map((kind) => `${kind} ${box}`)), 'whole'].sort());
+  // The box of a cut figure is what shows of it: 60 px, or 45 pt.
+  assert.equal(Math.round(found['img hidden']!.bbox![3]! - found['img hidden']!.bbox![1]!), 45);
+  assert.equal(Math.round(found['svg hidden']!.bbox![3]! - found['svg hidden']!.bbox![1]!), 45);
+});
+
+test('a picture that stands whole in a square box keeps the bytes it had with no box to hide it', async () => {
+  const body = (overflow: string) => `<div style="overflow:${overflow};height:60px"><img alt="whole" src="/fixtures/images/tile.png" style="display:block;width:50px;height:40px"><svg role="img" aria-label="drawn" width="50" height="20" style="display:block"><rect width="50" height="20" fill="#9c9"/><text x="2" y="15" font-family="F">in</text></svg></div>`;
+  const clipped = await cutAndPrint(body('hidden'), SMALL_PAGE);
+  const open = await cutAndPrint(body('visible'), SMALL_PAGE);
+  assert.equal(clipped.refused, undefined);
+  assert.deepEqual(clipped.bytes, open.bytes);
+});

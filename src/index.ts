@@ -44,7 +44,7 @@ import { colourWith, paragraphMcidsOf, recordsOf, runsWith } from './displayList
 import { pageLabelRuns } from './emit/pageLabels.ts';
 import { PX_TO_PT, round3 } from './coordinates/units.ts';
 import { PAGE_LABEL_PROPERTY } from './emit/pageLabels.ts';
-import { collectCssBoxes, decorationOf, textClips, textDecorationVectors } from './vectors/cssBoxes.ts';
+import { collectCssBoxes, decorationOf, pictureClips, textClips, textDecorationVectors } from './vectors/cssBoxes.ts';
 import { walkDecorations } from './vectors/decorations.ts';
 import { BAND_INSET_PX, BLINK_SOURCE, MAX_DILATION_PX, glyphsOfRun, skipInkUnderlines, underlinesOf } from './vectors/skipInk.ts';
 import { collectTableBorders } from './vectors/tableBorders.ts';
@@ -55,6 +55,7 @@ import { isolateBlends } from './vectors/blendIsolation.ts';
 import { collectListMarkers } from './vectors/listMarkers.ts';
 import { declaresHints, elementColor, holdHints, registerHintProperties, releaseHints } from './colour/colorHints.ts';
 import { convertibleRuns, conversionRecord, lcmsImageConverter, lcmsTransform, textWorklist, wasmConversion } from './colour/rgbToCmyk.ts';
+import type { Matrix } from './coordinates/matrix.ts';
 import type { ImageConverter } from './colour/rgbToCmyk.ts';
 import { parsePng } from './images/png.ts';
 import { parseJpeg } from './images/jpeg.ts';
@@ -381,7 +382,9 @@ export async function print(input: PrintInput, given: GivenOptions = {}): Promis
       if (!match || match.synthesis.bold || match.synthesis.italic) throw new CasterError(`caster: no face matched the <text> at ${domPathOf(element, container)} without synthesis, which the engine forbids`, { element: domPathOf(element, container) });
       return { url: match.face.url, coords: instanceCoords(getComputedStyle(element), match.face.axes ?? {}) };
     };
-    const svg = collectSvg({ container, order, roots: walk.svgs, chains, clipToPage, faceOf });
+    // The clips of the boxes around a picture or a drawing, inside its chain.
+    const pictureClipsOf = (picture: Element, page: number, chain: Matrix|null) => pictureClips(picture, container, container.getBoundingClientRect(), page, chains as ChainContext, chain ? toPdfMatrix(chain, pageGeometryFor(page)) : null);
+    const svg = collectSvg({ container, order, roots: walk.svgs, chains, clipToPage, faceOf, pictureClipsOf });
     // Blink paints the disc, circle and square markers as shapes, not glyphs; each is drawn under the `Lbl` the walk gave it (`vectors/listMarkers.js`).
     const markers = collectListMarkers(walk.markerShapes, { order, chains, container });
     for (const artifact of [...boxes.artifacts, ...svg.artifacts, ...grid.artifacts]) walk.artifacts.push(artifact);
@@ -413,6 +416,7 @@ export async function print(input: PrintInput, given: GivenOptions = {}): Promis
       pageElementOf: strip.pageElementOf,
       // The clips of an element that hides its overflow bind its text as they bind its boxes, through the same function: text outside the padding box is not painted by the browser, and so not by the file.
       clipsOf: (parent, page, chain) => textClips(parent, container, container.getBoundingClientRect(), page, chains as ChainContext, chain ? toPdfMatrix(chain, pageGeometryFor(page)) : null),
+      pictureClipsOf,
       imageIntrinsicsOf: (request, index) => {
         // A facsimile is CONTAINED in its element's box, centred, as the preview's canvas is (`object-fit: contain`, set by the presenter on the canvas, not on the element — the element shows fallback content and is not a replaced element, so its own computed `object-fit` is not the fit). When the box has the page's ratio, contain and fill are the same rectangle.
         const loaded = facsimiles.get(walk.images[index].src);

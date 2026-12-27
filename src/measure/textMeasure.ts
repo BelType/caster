@@ -27,7 +27,7 @@ import { beginChains, invert, inverseRectOf, isIdentityMatrix } from '../coordin
 import { colorKey } from '../colour/colorHints.ts';
 import { isCssColor, parseCssColor } from '../vectors/vector.ts';
 import { clusterMetrics, splitForRaster } from './emoji.ts';
-import { hiddenLine, lineTop, lineWindows } from './conservation.ts';
+import { above, hiddenLine, lineTop, lineWindows } from './conservation.ts';
 import { presentedChildren } from '../walk/paintOrder.ts';
 import { CasterError } from '../errors.ts';
 import { fontVariantTags } from './fontVariant.ts';
@@ -234,6 +234,23 @@ export function cutOf(element: Element, containerRect: DOMRect, page: number, ar
 }
 
 /**
+ * What the boxes around a picture and then the page leave of it (spec 003, requirements 15 and 16): `'out'` where a box's `overflow` or the page hides it whole, and otherwise the page's cut and, where either cuts it, what of the page it shows in.
+ *
+ * @param windowOf - {@link lineWindows}' answer for the strip: which boxes hide, and whom, is the lines' rule. A picture has no line, so its own rectangle is asked.
+ */
+export function shownOf(element: Element, windowOf: ReturnType<typeof lineWindows>, containerRect: DOMRect, page: number, area: PageClip|null, yPx: number, hPx: number): 'out'|Partial<PictureCut> {
+  const window = windowOf(above(element));
+  const rect = element.getBoundingClientRect();
+  if (rect.top >= window.bottom - 0.01 || rect.bottom <= window.top + 0.01) return 'out';
+  const cut = cutOf(element, containerRect, page, area, yPx, hPx);
+  if (cut === 'out') return 'out';
+  if (rect.top >= window.top - 0.01 && rect.bottom <= window.bottom + 0.01) return cut ?? {};
+  const ptOf = (viewportPx: number, otherwise: number) => Number.isFinite(viewportPx) ? yToPt(pageRectOf(new DOMRect(0, viewportPx, 0, 0), containerRect, page).yPx, page) : otherwise;
+  const [bottom, top] = cut?.yPt ?? [-Infinity, Infinity];
+  return { ...cut, yPt: [Math.max(bottom, ptOf(window.bottom, bottom)), Math.min(top, ptOf(window.top, top))] };
+}
+
+/**
  * How many pages the measured items reach: one past the highest `page` among them, and at least one.
  *
  * @remarks
@@ -299,6 +316,8 @@ export type MeasureOptions = {
   presented?: Element[];
   /** The clips an element's overflow imposes on the text it holds, page-local and inside the element's chain (`textClips`, `vectors/cssBoxes.ts`). Absent, no text is clipped. Answers are kept per element and page, so a paragraph of many segments asks once. */
   clipsOf?: (parent: Element, page: number, chain: Matrix|null) => ClipSpec[];
+  /** The clips the boxes around a picture or a drawing impose on it (`pictureClips`, `vectors/cssBoxes.ts`), leaving out those it stands whole inside. A drawing's words take the drawing's. */
+  pictureClipsOf?: (picture: Element, page: number, chain: Matrix|null) => ClipSpec[];
 };
 /** One segment — a maximal run of non-whitespace in one text node — with the engine's rectangle and the shaper's glyphs. */
 export type MeasuredSegment = {
@@ -1299,8 +1318,12 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
             ...(parentChain && !isIdentityMatrix(parentChain.matrix) ? { chain: parentChain.matrix } : {}),
         });
         // R5's clip, applied to a picture rather than to a line (*the raster half of a continuation's drawing*, S42 for the raster, *a drawing inside a continuation was painted on no page*, S40 for the drawing). A straddling block's original carries its whole tail laid out below the cut and only clipped visually, so an image in that tail is expressed against the page its owner was assigned to and lands far below it — off the media box, painted where no reader can see it. The copy the reader sees is inside the continuation clone, which the walk collects now; without both halves the same picture is painted twice, or nowhere.
-        const cut = cutOf(request.element, containerRect, placement.page, options.clipToPage?.(placement.page, request.element) ?? null, placement.contentBoxPx.y, placement.contentBoxPx.h);
-        if (cut === 'out') return;
+        const shown = shownOf(request.element, windowOf, containerRect, placement.page, options.clipToPage?.(placement.page, request.element) ?? null, placement.contentBoxPx.y, placement.contentBoxPx.h);
+        if (shown === 'out') return;
+        const clips: ClipSpec[] = [
+            ...(options.pictureClipsOf?.(request.element, placement.page, null) ?? []),
+            ...(shown.clip ? [{ path: shown.clip, evenOdd: false, reason: 'the page cuts it' }] : []),
+        ];
         images.push({
             index,
             path: request.path,
@@ -1310,7 +1333,8 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                 : {}),
             page: placement.page,
             placement,
-            ...(cut ? { clips: [{ path: cut.clip, evenOdd: false, reason: 'the page cuts it' }], cutPt: cut.yPt } : {}),
+            ...(clips.length > 0 ? { clips } : {}),
+            ...(shown.yPt ? { cutPt: shown.yPt } : {}),
         });
     });
     // SVG text goes through the same shaper and the same run model as every other word on the page; only the positions come from a different DOM call.
@@ -1328,6 +1352,8 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
             domIndex: (domIndexOf.get(request.element) as number),
             note,
             fallbackParts,
+            windowOf,
+            clipsOf: options.pictureClipsOf,
         });
     }
     const vectors: MeasuredVector[] = vectorRequests.map((request) => ({
@@ -1574,7 +1600,7 @@ export function svgWords(element: SVGTextContentElement, rendered: string): { st
  *
  * @throws {CasterError} The rendered character count disagrees with `getNumberOfChars()`, or no face in the family matches.
  */
-function measureSvgText(request: SvgTextRequest, ctx: { claimed: Set<Text>; container: HTMLElement; containerRect: DOMRect; table: FaceDescriptor[]; paragraphs: MeasuredParagraph[]; segments: MeasuredSegment[]; usedInstances: Map<string,{ instanceKey: string; faceId: string; url: string; coords: Coords; }>; familyOf: (parent: Element,request: FaceRequest) => string; coordsOf: (parent: Element,face: FaceDescriptor) => Coords; domIndex: number; note: Note; fallbackParts: (part: { start: number; end: number; emoji: boolean; text: string }, parent: Element, request: FaceRequest, primary: FaceMatch, primaryCoords: Coords, sizePx: number, features: string[]) => { start: number; end: number; text: string; match: FaceMatch; coords: Coords }[]; }) {
+function measureSvgText(request: SvgTextRequest, ctx: { claimed: Set<Text>; container: HTMLElement; containerRect: DOMRect; table: FaceDescriptor[]; paragraphs: MeasuredParagraph[]; segments: MeasuredSegment[]; usedInstances: Map<string,{ instanceKey: string; faceId: string; url: string; coords: Coords; }>; familyOf: (parent: Element,request: FaceRequest) => string; coordsOf: (parent: Element,face: FaceDescriptor) => Coords; domIndex: number; note: Note; fallbackParts: (part: { start: number; end: number; emoji: boolean; text: string }, parent: Element, request: FaceRequest, primary: FaceMatch, primaryCoords: Coords, sizePx: number, features: string[]) => { start: number; end: number; text: string; match: FaceMatch; coords: Coords }[]; windowOf: ReturnType<typeof lineWindows>; clipsOf: MeasureOptions['pictureClipsOf']; }) {
     const element = request.element;
     const rendered = (element.textContent ?? '').replace(/\s+/gu, ' ').trim();
     if (rendered === '')
@@ -1620,13 +1646,16 @@ function measureSvgText(request: SvgTextRequest, ctx: { claimed: Set<Text>; cont
     const columnOffset = activeFrame() ? 0 : request.page * COLUMN_WIDTH_PX;
     // A `<tspan>` paints with its own computed `fill`, which the `<text>` may not share: Mermaid fills an actor's `<text>` with the box's own colour and its `<tspan>` black, so the `<text>`'s fill printed the label invisible. Each rendered character's paint is its text node's parent's, indexed as `rendered` collapses whitespace.
     const owners: Element[] = [];
+    /** …and where it stands in its text node, for its rectangle. */
+    const places: [Text, number][] = [];
     let space = true;
     const paintWalker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
     for (let n = paintWalker.nextNode(); n; n = paintWalker.nextNode()) {
-        for (const ch of (n as Text).data.split('')) {
+        for (const [at, ch] of (n as Text).data.split('').entries()) {
             const white = /\s/u.test(ch);
             if (white && space) continue;
             owners.push((n as Text).parentElement ?? element);
+            places.push([n as Text, at]);
             space = white;
         }
     }
@@ -1659,8 +1688,19 @@ function measureSvgText(request: SvgTextRequest, ctx: { claimed: Set<Text>; cont
         const f = font(owner);
         return ctx.fallbackParts({ ...word, emoji: false }, owner, f.request, f.match, f.coords, f.sizePx, f.features);
     });
+    // The boxes around the drawing hide and cut its words as they do its shapes.
+    let drawing = element.ownerSVGElement as SVGElement;
+    while ((drawing as SVGElement & { ownerSVGElement: SVGSVGElement|null }).ownerSVGElement) drawing = (drawing as SVGSVGElement).ownerSVGElement as SVGSVGElement;
+    const clips = ctx.clipsOf?.(drawing, request.page, turn) ?? [];
     words.forEach((match2) => {
         const { start, end } = match2;
+        // A word a box hides is not in the file, as a line of HTML is not: it is asked of the rectangle the browser gives the word.
+        const range = document.createRange();
+        range.setStart(...(places[start] as [Text, number]));
+        range.setEnd((places[end - 1] as [Text, number])[0], (places[end - 1] as [Text, number])[1] + 1);
+        const rect = range.getBoundingClientRect();
+        const owner = owners[start] ?? element;
+        if (hiddenLine(ctx.windowOf(owner), rect, owner)) return;
         const paint = getComputedStyle(owners[start] ?? element);
         const { sizePx, letterSpacingPx, features, style: own } = font(owners[start] ?? element);
         const { match, coords } = match2;
@@ -1682,6 +1722,7 @@ function measureSvgText(request: SvgTextRequest, ctx: { claimed: Set<Text>; cont
             paragraph,
             block: 'svg-text',
             ...(turn ? { chain: turn } : {}),
+            ...(clips.length > 0 ? { clips } : {}),
             blockPath: request.domPath,
             owner: request.owner,
             page: request.page,
