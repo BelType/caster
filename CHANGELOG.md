@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Two appended documents with a parent field of one full name are refused** (specs/004-list-contract). Only end fields were compared, so two top-level fields of one name reached the file when their end fields differed. The sentence is the one a shared end field gets, and the report's count of fields is unchanged.
+
 ## 0.2.16 — 2026-12-21
 
 - **A long document prints** (2026-12-21, codeberg.org/BelType/caster issue 24). A book of 714 pages and about 224 000 words overflowed the stack with a bare `RangeError` in `measureText`, because the page count spread every segment, paint, image, vector and emoji into one call of `Math.max`, and the engine's argument limit sits between 100 000 and 150 000. It is the fault of issue 2, there in the writer. The page count is now `pageCountOf`, a loop; nine other spreads into a call whose length grows with the document are loops or folds too: the report's warnings, the walk's artifacts, the decoration vectors, the blocks, drawings, images, paints and shapes the walk keeps of a divided block, the first content of a structure element, and the first DOM index under a colour hint. Each yields the same values in the same order; the display list and determinism suites replay the committed lists unchanged. `test/longDocument.test.ts` counts the pages of 300 000 items.

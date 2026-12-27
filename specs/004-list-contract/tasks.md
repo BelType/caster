@@ -18,8 +18,8 @@ Each test is written first and run red. A, B, C and D can run at the same time: 
 - [ ] The guard and the count of links in `loadFacsimiles`; the hash looked up across groups in `embedFacsimiles`.
 
 **C. The field names** (`src/images/appended.ts`)
-- [ ] `test/appended.test.ts`: two sources with a parent `form1` and different end fields, refused in the existing sentence. *Today they print.* The report's count of fields does not move.
-- [ ] Every node's name out of `inspect`, compared in `loadAppended`.
+- [x] `test/appended.test.ts`: two sources with a parent `form1` and different end fields, refused in the existing sentence. *Today they print.* The report's count of fields does not move. Test: `test/appended.test.ts`, *two sources with a parent of one full name and different end fields are refused*.
+- [x] Every node's name out of `inspect`, compared in `loadAppended`. Test: the same.
 
 **D. The list** (`src/displayList.ts`, `src/displayList/validate.ts`; `forme/src/read.rs`, `list.rs`, `validate.rs`). Not beside spec 003, which changes the same files. This goes first.
 - [ ] The rule for the number in the header of `src/displayList.ts`, cited from `forme/src/list.rs`.
