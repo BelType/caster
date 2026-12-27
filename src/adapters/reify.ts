@@ -729,12 +729,13 @@ function domPathish( element: Element) {
  */
 export function resolveGenerated(content: string, element: Element, scopes: Scope[], domPath: string, which: string, quotes: QuoteState = { depths: new Map(), made: false }): string {
   let out = '';
-  const pattern = /"((?:[^"\\]|\\.)*)"|([a-zA-Z-]+)\(([^()]*)\)|(\S+)/g;
+  // A function's arguments may hold a string with a bracket or a comma in it.
+  const pattern = /"((?:[^"\\]|\\.)*)"|([a-zA-Z-]+)\(((?:"(?:[^"\\]|\\.)*"|[^()"])*)\)|(\S+)/g;
   for (const match of content.matchAll(pattern)) {
-    if (match[1] !== undefined) { out += match[1].replace(/\\(.)/g, '$1'); continue; }
+    if (match[1] !== undefined) { out += unescapeCss(match[1]); continue; }
     if (match[2] !== undefined) {
       const fn = match[2].toLowerCase();
-      const args = match[3].split(',').map((a) => a.trim());
+      const args = (match[3].match(/"(?:[^"\\]|\\.)*"|[^,\s]+/g) ?? []) as string[];
       if (fn === 'counter') {
         // The page's own two ask the flat tree first: an engine resets them on the page host, and a reset the light-tree walk left in scope (a merged letter's `counter-reset: page 1` before a running clone that stands on another page) is not the one Chromium reads (Codeberg Caster issue 22).
         const page = args[0] === 'page' || args[0] === 'pages';
@@ -800,7 +801,7 @@ function quoteMark(element: Element, which: string, word: string, quotes: QuoteS
   if (value === 'none') return '';
   if (value === 'auto') pairs = marksOf(languageOf(element), domPath, which);
   else {
-    pairs = [...value.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((match) => match[1]!.replace(/\\(.)/g, '$1'));
+    pairs = [...value.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((match) => unescapeCss(match[1]!));
     if (pairs.length === 0 || pairs.length % 2 !== 0) throw new CasterError(`caster: quotes: ${value} on ${domPath}${which} is not one this printer can express. auto, none and pairs of strings are.`, { element: domPath });
   }
   const at = Math.min(opens ? depth : depth - 1, pairs.length / 2 - 1);
@@ -861,7 +862,12 @@ function literalOf( content: string) {
   if (!content || content === 'normal' || content === 'none') return null;
   const quoted = /^"((?:[^"\\]|\\.)*)"$/.exec(content.trim());
   if (!quoted) return null;
-  return quoted[1].replace(/\\(.)/g, '$1');
+  return unescapeCss(quoted[1]);
+}
+
+/** The characters a serialised CSS string stands for: Chromium writes a control character as its code in hexadecimal and one space, and `"` and `\` behind a backslash. */
+function unescapeCss(text: string): string {
+  return text.replace(/\\(?:([0-9a-f]{1,6})\s?|(.))/gis, (_, hex: string|undefined, character: string) => hex === undefined ? character : String.fromCodePoint(parseInt(hex, 16)));
 }
 
 /**
