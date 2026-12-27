@@ -53,6 +53,7 @@ import { collectSvg } from './vectors/svgGeometry.ts';
 import { matchFace, requestFor } from './fonts/fontResolve.ts';
 import { isolateBlends } from './vectors/blendIsolation.ts';
 import { collectListMarkers } from './vectors/listMarkers.ts';
+import { fadesOf } from './walk/fade.ts';
 import { declaresHints, elementColor, holdHints, registerHintProperties, releaseHints } from './colour/colorHints.ts';
 import { convertibleRuns, conversionRecord, lcmsImageConverter, lcmsTransform, textWorklist, wasmConversion } from './colour/rgbToCmyk.ts';
 import type { Matrix } from './coordinates/matrix.ts';
@@ -391,7 +392,9 @@ export async function print(input: PrintInput, given: GivenOptions = {}): Promis
     step('walk');
 
     // 8 — measure, inside the one neutralised window.
+    const fadeOf = fadesOf(container, (element) => domPathOf(element, container));
     const measurement = measureText(container, table.descriptors, {
+      fadeOf,
       blocks: walk.blocks,
       presented: presentedFlow,
       ownerOf: walk.ownerOf,

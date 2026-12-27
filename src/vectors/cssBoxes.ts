@@ -27,6 +27,7 @@ import { above } from '../measure/conservation.ts';
 import { CasterError } from '../errors.ts';
 import { IDENTITY, blendName, emptyNodeCommon, pageOfElement, placeBox, isCssColor, parseCssColor } from './vector.ts';
 
+import type { Fade } from '../walk/fade.ts';
 import type { StyledBorderRecord } from './borderStyles.ts';
 import type { Cmyk } from '../colour/colorHints.ts';
 import type { ChainContext } from '../coordinates/ctm.ts';
@@ -1357,6 +1358,7 @@ export function textDecorationVectors(lines: readonly { page: number; baselinePx
         out.requests.push({
           owner: artifactPath,
           element: (run.element as Element),
+          ...(run.fade ? { fade: run.fade } : {}),
           domPath,
           // Half a step after the text it decorates, so the line goes on top.
           paintIndex: paintIndexOfParagraph(line.paragraph) + 0.5,
@@ -1404,5 +1406,6 @@ export type TextRunForDecoration = {
   /** Absent only for a run whose caller never asked for decorations. */
   element?: Element;
   decoration?: TextDecoration;
+  fade?: Fade;
   segments: readonly { xPx: number, rightPx: number }[];
 };

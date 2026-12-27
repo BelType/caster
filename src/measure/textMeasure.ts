@@ -38,6 +38,7 @@ import type { FaceDescriptor, FaceMatch, FaceRequest } from '../fonts/fontResolv
 import type { Matrix, PathSegment, PlacedImage } from '../images/imagePlace.ts';
 import type { PagedRect } from '../coordinates/frame.ts';
 import type { ChainContext } from '../coordinates/ctm.ts';
+import type { Fade } from '../walk/fade.ts';
 import type { ElementColor, OverprintMode, ResolvedColor } from '../colour/colorHints.ts';
 import type { DeferredRecord, TextDecoration } from '../vectors/cssBoxes.ts';
 import type { SvgTextRequest } from '../vectors/svgGeometry.ts';
@@ -90,6 +91,8 @@ export type MeasuredEmoji = {
   descentPx: number;
   /** What the canvas's own advance said, beside the Range rect's width. */
   advancePx: number;
+  /** The faded elements around it (`walk/fade.ts`); absent where there is none. */
+  fade?: Fade;
   /** The `font` the canvas ended up with; a refused family list shows up here. */
   usedFont: string;
   /** Index into `MeasureResult.lines` of the line the cluster sits on. */
@@ -175,6 +178,8 @@ export type MeasuredPaint = {
   colorHint?: ResolvedColor;
   /** E8 (`colour.md`): the overprint mode the element declared. */
   overprint?: OverprintMode;
+  /** The faded elements around it (`walk/fade.ts`); absent where there is none. */
+  fade?: Fade;
 };
 /** An {@link ImageRequest}, placed. */
 export type MeasuredImage = {
@@ -186,6 +191,8 @@ export type MeasuredImage = {
   paintIndex?: number;
   page: number;
   placement: PlacedImage;
+  /** The faded elements around it (`walk/fade.ts`); absent where there is none. */
+  fade?: Fade;
   /** The boxes around the picture and the edge of the page, in page points, applied before the placement's own clip. */
   clips?: ClipSpec[];
   /** Set where the page's edge or a slice wrapper cuts it: what of the page it shows in, for its `Figure`'s box. */
@@ -312,6 +319,8 @@ export type MeasureOptions = {
   clipToPage?: (page: number, element: Element) => PageClip|null;
   /** An already-open chain builder, when the caller opened one itself. From the integration of E9 (`vector-painting.md`) and E10 (`coordinates-and-pages.md`) a vector pass runs *before* the text pass and has to read its rectangles in the same neutralised window: one `beginChains` for the whole export rather than one per module, because a second `beginChains` would capture the transforms the first one had already set to `none` and find no chain at all. The caller owns it; `end()` here is idempotent and restoring it twice is harmless. */
   chains?: ChainContext;
+  /** The faded elements an element stands under (`walk/fade.ts`), kept with everything measured. Absent, nothing is faded. */
+  fadeOf?: (element: Element) => Fade|null;
   /** Every page's flow in page order, which ranks the top-level boxes for the reading order. Absent, the light DOM's order. */
   presented?: Element[];
   /** The clips an element's overflow imposes on the text it holds, page-local and inside the element's chain (`textClips`, `vectors/cssBoxes.ts`). Absent, no text is clipped. Answers are kept per element and page, so a paragraph of many segments asks once. */
@@ -362,6 +371,8 @@ export type MeasuredSegment = {
   overprint?: OverprintMode;
   /** E9 (`vector-painting.md`): the element the text sits directly inside, for the decoration walker. */
   element?: Element;
+  /** The faded elements around it (`walk/fade.ts`); absent where there is none. */
+  fade?: Fade;
   /** E9 (`vector-painting.md`): the `text-decoration` in force, propagation resolved. */
   decoration?: TextDecoration;
   letterSpacingPx: number;
@@ -427,6 +438,8 @@ export type MeasuredRun = {
   overprint?: OverprintMode;
   /** E9 (`vector-painting.md`): the element the run's text sits inside. */
   element?: Element;
+  /** The faded elements around it (`walk/fade.ts`); absent where there is none. */
+  fade?: Fade;
   /** E9 (`vector-painting.md`): the `text-decoration` every segment of the run shares. */
   decoration?: TextDecoration;
   letterSpacingPx: number;
@@ -1019,6 +1032,11 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
     const svgTextRequests = options.svgTexts ?? [];
     const paintIndexOf = options.paintIndexOf ?? (() => undefined);
     const pageIndexOf = options.pageIndexOf ?? null;
+    /** The `fade` field of a thing that belongs to `element`. */
+    const faded = (element: Element): { fade?: Fade } => {
+        const fade = options.fadeOf?.(element);
+        return fade ? { fade } : {};
+    };
     /** The whole block set, so a block's text walk can stop at a descendant block (*a block inside a block is measured once under its nearest owner*, S28). */
     const blockSet = new Set(blocks);
     /** `domPathOf` walks to the container and builds a string per call, and it was being called once per word and once per piece — for a message that is only ever read when something throws. One answer per element. */
@@ -1204,6 +1222,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                             advancePx: metrics.advancePx,
                             usedFont: metrics.usedFont,
                             line: -1,
+                            ...faded(parent),
                             ...(chain && !isIdentityMatrix(chain.matrix) ? { chain: chain.matrix } : {}),
                         });
                         continue;
@@ -1259,6 +1278,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                             ...(declaredColor?.color ? { colorHint: declaredColor.color } : {}),
                             ...(declaredColor?.overprint ? { overprint: declaredColor.overprint } : {}),
                             element: parent,
+                            ...faded(parent),
                             ...(declaredDecoration ? { decoration: declaredDecoration } : {}),
                             letterSpacingPx,
                             xPx: local ? local.xPx : piece.rect.left - containerRect.left - page * COLUMN_WIDTH_PX,
@@ -1293,6 +1313,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                 ? { paintIndex: paintIndexOf(request.element, 'decoration') }
                 : {}),
             ...pageRectOf(request.element.getBoundingClientRect(), containerRect, ownedPage(request.element)),
+            ...faded(request.element),
             rgb: request.rgb,
             ...(request.alpha !== undefined ? { alpha: request.alpha } : {}),
             ...(request.color ? { color: request.color } : {}),
@@ -1333,6 +1354,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                 : {}),
             page: placement.page,
             placement,
+            ...faded(request.element),
             ...(clips.length > 0 ? { clips } : {}),
             ...(shown.yPt ? { cutPt: shown.yPt } : {}),
         });
@@ -1355,11 +1377,13 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
             windowOf,
             clipped,
             clipsOf: options.pictureClipsOf,
+            faded,
         });
     }
     const vectors: MeasuredVector[] = vectorRequests.map((request) => ({
         ...request,
         domIndex: (domIndexOf.get(request.element) as number),
+        ...faded(request.element),
     }));
     // The transforms go back on for exactly one pass, and the plan's other method is measured against the one that was used: the segment's painted bounding box, mapped back through the inverse of its chain. It happens here rather than at the end because `Range.insertNode` splits the text node it lands in, so after the probe pass below no recorded offset points at the text it was recorded for. Both answers travel to the sidecar so the exit notes can quote the difference rather than assert it.
     if (chains) {
@@ -1531,6 +1555,7 @@ function groupLines(segments: MeasuredSegment[]): MeasuredLine[] {
             run.sizePx === segment.sizePx &&
             run.color === segment.color &&
             run.alpha === segment.alpha &&
+            run.fade === segment.fade &&
             // E8 (`colour.md`): two segments the browser painted the same colour are still two runs when one of them declares a CMYK or spot hint and the other does not, because the operator that opens them is a different operator.
             colorKey(run.colorHint) === colorKey(segment.colorHint) &&
             run.overprint === segment.overprint &&
@@ -1556,6 +1581,7 @@ function groupLines(segments: MeasuredSegment[]): MeasuredLine[] {
                 ...(segment.colorHint ? { colorHint: segment.colorHint } : {}),
                 ...(segment.overprint ? { overprint: segment.overprint } : {}),
                 ...(segment.element ? { element: segment.element } : {}),
+                ...(segment.fade ? { fade: segment.fade } : {}),
                 ...(segment.decoration ? { decoration: segment.decoration } : {}),
                 letterSpacingPx: segment.letterSpacingPx,
                 segments: [segment],
@@ -1601,7 +1627,7 @@ export function svgWords(element: SVGTextContentElement, rendered: string): { st
  *
  * @throws {CasterError} The rendered character count disagrees with `getNumberOfChars()`, or no face in the family matches.
  */
-function measureSvgText(request: SvgTextRequest, ctx: { claimed: Set<Text>; container: HTMLElement; containerRect: DOMRect; table: FaceDescriptor[]; paragraphs: MeasuredParagraph[]; segments: MeasuredSegment[]; usedInstances: Map<string,{ instanceKey: string; faceId: string; url: string; coords: Coords; }>; familyOf: (parent: Element,request: FaceRequest) => string; coordsOf: (parent: Element,face: FaceDescriptor) => Coords; domIndex: number; note: Note; fallbackParts: (part: { start: number; end: number; emoji: boolean; text: string }, parent: Element, request: FaceRequest, primary: FaceMatch, primaryCoords: Coords, sizePx: number, features: string[]) => { start: number; end: number; text: string; match: FaceMatch; coords: Coords }[]; windowOf: ReturnType<typeof lineWindows>; clipped: (page: number, topPx: number, heightPx: number, element: Element) => boolean; clipsOf: MeasureOptions['pictureClipsOf']; }) {
+function measureSvgText(request: SvgTextRequest, ctx: { claimed: Set<Text>; container: HTMLElement; containerRect: DOMRect; table: FaceDescriptor[]; paragraphs: MeasuredParagraph[]; segments: MeasuredSegment[]; usedInstances: Map<string,{ instanceKey: string; faceId: string; url: string; coords: Coords; }>; familyOf: (parent: Element,request: FaceRequest) => string; coordsOf: (parent: Element,face: FaceDescriptor) => Coords; domIndex: number; note: Note; fallbackParts: (part: { start: number; end: number; emoji: boolean; text: string }, parent: Element, request: FaceRequest, primary: FaceMatch, primaryCoords: Coords, sizePx: number, features: string[]) => { start: number; end: number; text: string; match: FaceMatch; coords: Coords }[]; windowOf: ReturnType<typeof lineWindows>; clipped: (page: number, topPx: number, heightPx: number, element: Element) => boolean; clipsOf: MeasureOptions['pictureClipsOf']; faded: (element: Element) => { fade?: Fade }; }) {
     const element = request.element;
     const rendered = (element.textContent ?? '').replace(/\s+/gu, ' ').trim();
     if (rendered === '')
@@ -1740,6 +1766,7 @@ function measureSvgText(request: SvgTextRequest, ctx: { claimed: Set<Text>; cont
             sizePx,
             ...svgInk(paint, request.domPath, ctx.note),
             element,
+            ...ctx.faded(owners[start] ?? element),
             letterSpacingPx,
             xPx: startX - columnOffset,
             rightPx: endX - columnOffset,
