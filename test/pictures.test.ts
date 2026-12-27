@@ -133,3 +133,11 @@ test('a picture that stands whole in a square box keeps the bytes it had with no
   assert.equal(clipped.refused, undefined);
   assert.deepEqual(clipped.bytes, open.bytes);
 });
+
+test('a word of a cut drawing is printed once, whole, on the page that holds its top', async () => {
+  // The first page shows 200 px of the drawing: "across" stands with its top above that and its baseline below.
+  const word = (y: number, text: string) => `<text x="5" y="${y}" font-family="F" font-size="16">${text}</text>`;
+  const printed = await cutAndPrint(`<svg role="img" aria-label="drawing" width="200" height="300" viewBox="0 0 200 300" style="display:block">${word(40, 'upper words')}${word(207, 'across')}${word(222, 'below')}${word(280, 'lower')}</svg>`, SMALL_PAGE);
+  assert.equal(printed.refused, undefined);
+  assert.deepEqual(wordsOf(printed), ['upper words across', 'below lower']);
+});

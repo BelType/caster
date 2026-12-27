@@ -1353,6 +1353,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
             note,
             fallbackParts,
             windowOf,
+            clipped,
             clipsOf: options.pictureClipsOf,
         });
     }
@@ -1600,7 +1601,7 @@ export function svgWords(element: SVGTextContentElement, rendered: string): { st
  *
  * @throws {CasterError} The rendered character count disagrees with `getNumberOfChars()`, or no face in the family matches.
  */
-function measureSvgText(request: SvgTextRequest, ctx: { claimed: Set<Text>; container: HTMLElement; containerRect: DOMRect; table: FaceDescriptor[]; paragraphs: MeasuredParagraph[]; segments: MeasuredSegment[]; usedInstances: Map<string,{ instanceKey: string; faceId: string; url: string; coords: Coords; }>; familyOf: (parent: Element,request: FaceRequest) => string; coordsOf: (parent: Element,face: FaceDescriptor) => Coords; domIndex: number; note: Note; fallbackParts: (part: { start: number; end: number; emoji: boolean; text: string }, parent: Element, request: FaceRequest, primary: FaceMatch, primaryCoords: Coords, sizePx: number, features: string[]) => { start: number; end: number; text: string; match: FaceMatch; coords: Coords }[]; windowOf: ReturnType<typeof lineWindows>; clipsOf: MeasureOptions['pictureClipsOf']; }) {
+function measureSvgText(request: SvgTextRequest, ctx: { claimed: Set<Text>; container: HTMLElement; containerRect: DOMRect; table: FaceDescriptor[]; paragraphs: MeasuredParagraph[]; segments: MeasuredSegment[]; usedInstances: Map<string,{ instanceKey: string; faceId: string; url: string; coords: Coords; }>; familyOf: (parent: Element,request: FaceRequest) => string; coordsOf: (parent: Element,face: FaceDescriptor) => Coords; domIndex: number; note: Note; fallbackParts: (part: { start: number; end: number; emoji: boolean; text: string }, parent: Element, request: FaceRequest, primary: FaceMatch, primaryCoords: Coords, sizePx: number, features: string[]) => { start: number; end: number; text: string; match: FaceMatch; coords: Coords }[]; windowOf: ReturnType<typeof lineWindows>; clipped: (page: number, topPx: number, heightPx: number, element: Element) => boolean; clipsOf: MeasureOptions['pictureClipsOf']; }) {
     const element = request.element;
     const rendered = (element.textContent ?? '').replace(/\s+/gu, ' ').trim();
     if (rendered === '')
@@ -1700,7 +1701,9 @@ function measureSvgText(request: SvgTextRequest, ctx: { claimed: Set<Text>; cont
         range.setEnd((places[end - 1] as [Text, number])[0], (places[end - 1] as [Text, number])[1] + 1);
         const rect = range.getBoundingClientRect();
         const owner = owners[start] ?? element;
-        if (hiddenLine(ctx.windowOf(owner), rect, owner)) return;
+        // And a word of a cut drawing goes whole to the page that holds its top, by the rule for a line (spec 003, requirement 15).
+        const local = pageRectOf(rect, ctx.containerRect, activeFrame() ? request.page : null);
+        if (hiddenLine(ctx.windowOf(owner), rect, owner) || ctx.clipped(request.page, lineTop(local.yPx, local.hPx, owner), local.hPx, element)) return;
         const paint = getComputedStyle(owners[start] ?? element);
         const { sizePx, letterSpacingPx, features, style: own } = font(owners[start] ?? element);
         const { match, coords } = match2;
