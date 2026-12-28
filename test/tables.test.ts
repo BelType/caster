@@ -126,12 +126,29 @@ test('two cells claiming one slot is an export error naming both', () => {
   assert.equal(buildTableModel([fine], describe).rows, 2);
 });
 
-test('a rowspan reaching past the last declared row is a defect, pinned rather than repaired', () => {
-  // The grid grows to hold the span and `rowList` does not, so the ragged-row padding looks for a row record that was never made. The harness's `rowList.find(...)!` asserts the row exists; here that is a bare TypeError out of an author's own document, which is the wrong shape for a refusal — see DESIGN.md §Painting, proposition P9. Ported as written (PLAN.md P1) and pinned, so the day it is repaired the pin says so.
-  const overrun = el('table', {}, [
-    el('tbody', { 'data-path': 'body' }, [el('tr', { 'data-path': 'r0' }, [cell('td', 'tall', { rowspan: '3' }), cell('td', 'a')])]),
-  ]);
-  assert.throws(() => buildTableModel([overrun], describe), TypeError);
+test('a rowspan ends with its row group, and rowspan="0" runs to the group\u2019s end', () => {
+  const group = (tag: string, path: string, rows: any[][]) => el(tag, { 'data-path': path }, rows.map((cells) => el('tr', { 'data-path': 'tr' }, cells)));
+  const model = (...fragments: any[][]) => buildTableModel(fragments.map((groups) => el('table', {}, groups)), describe);
+  const spans = (m: ReturnType<typeof buildTableModel>) => Object.fromEntries(m.cells.map((c) => [c.domPath, c.rowSpan]));
+
+  const overrun = model([group('tbody', 'body', [[cell('td', 'tall', { rowspan: '3' }), cell('td', 'a')]])]);
+  assert.equal(overrun.rows, 1);
+  assert.deepEqual(spans(overrun), { tall: 1, a: 1 }, 'and no cell is padded');
+
+  const zero = model([group('tbody', 'body', [[cell('td', 'tall', { rowspan: '0' }), cell('td', 'a')], [cell('td', 'b')], [cell('td', 'c')]])]);
+  assert.equal(spans(zero).tall, 3);
+  assert.equal(zero.rows, 3);
+
+  const bounded = model([group('thead', 'head', [[cell('td', 'tall', { rowspan: '3' })]]), group('tbody', 'body', [[cell('td', 'a')], [cell('td', 'b')]])]);
+  assert.equal(spans(bounded).tall, 1);
+  assert.deepEqual(bounded.cells.map((c) => [c.domPath, c.col]), [['tall', 0], ['a', 0], ['b', 0]]);
+
+  const continued = model(
+    [group('tbody', 'body', [[cell('td', 'tall', { rowspan: '0' }), cell('td', 'a')]])],
+    [group('tbody', 'body', [[cell('td', 'b')]])],
+  );
+  assert.equal(spans(continued).tall, 2);
+  assert.equal(continued.rows, 2);
 });
 
 test('fragments are one table, and a row group merges across them by section and ordinal', () => {

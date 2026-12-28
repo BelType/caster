@@ -6,6 +6,18 @@
  * @remarks
  * The list holds plain values and nothing a structured clone or `JSON.stringify` cannot carry: no DOM object, no pdf-lib object, no `Map`, no `Set`. Items are in painting order; reading order lives only in the structure tree, whose children are in it. A `tag` start and its end sit in the same item list, so a marked-content sequence never straddles a graphics-state save (*an interval is a marked-content sequence*, DESIGN.md S71).
  *
+ * WHAT MOVES THE NUMBER (*the number of the list moves at a breaking change*, `codeberg.org/BelType/decisions`; DESIGN.md S113).
+ *
+ * The number moves when a list recorded before the change would be refused or would be read differently. So it moves when a member is removed or renamed, when an optional member becomes required, when a type, a unit, a default, an order or the meaning of an absent member changes, and when a value once allowed is refused.
+ *
+ * The number stays when a list recorded before means exactly what it meant. So it stays for a new optional member, a new value or a new kind of item, provided its absence means what the list meant before it existed.
+ *
+ * A repair of a writer that changes the bytes of a list, and not what the list means, moves nothing. The corpus is recorded again and the changelog names it.
+ *
+ * A new member, value or kind is safe only with a reader that refuses what it does not know. A reader refuses an unknown member, value or kind by name and never passes over it. forme does. The TypeScript writer does not: it may read only the lists its own package builds.
+ *
+ * A validator that refuses a list no writer could write moves nothing.
+ *
  * VERSION 2 (*the display list, version 2*, `.claude/plans/the-display-list/plan-v2.md`). Every length the writer needs is in page points, converted by the builder with the expressions the writer used, so a number is computed once by the code that computed it and only its place moved; a glyph's advance stays in font units, because the writer divides by the face's `upem` itself. Fonts, images, facsimiles and pixels are bytes in `resources.blobs` keyed by their SHA-256, and no item reaches outside the list: the writer reads no page geometry, no measurement and no walk. Item and field names are the schema's (`plan.md`), and krilla 0.8's `Surface` where the schema is silent; what only the report reads is in an `origin`, or beside the list, and the writer ignores it. The structure tree was still the walk's own until version 4.
  *
  * VERSION 3 (stage 1 of `.claude/plans/the-rust-writer/plan-close-the-list.md`). The list carries what the writer used to be handed beside it, so a writer given the list and nothing else writes the same bytes (*the same list prints the same bytes*, DESIGN.md S102, a draft): each font instance's widths (`FontInstance.widths`, HarfBuzz's, asked by the builder, the authority every writer's embedded `hmtx` must equal), the creation date (`info.created`), how the list is to be written (`writing`: the font profile, the photo rule, the colour story with its ICC profiles as blobs), each outgoing link's resolved `uri`, and `resources.fonts` as an array whose order is data. The writer builds the ToUnicode map from the list's clusters, and refuses a list of any other version. What a foreign reader must keep that JSON hides: offsets into `text` and `glyphs.clusters` are UTF-16 code units, and the order of `resources.fonts` is the order of `F0`, `F1`, ….
@@ -282,7 +294,12 @@ export type Page = {
   items: Item[];
 };
 
-export type Item = GroupItem | TextItem | RectItem | PathItem | ImageItem | RasterItem | RasterFallbackItem | FormItem | MarksItem | LinkItem | TagItem;
+export type Item = GroupItem | TextItem | RectItem | PathItem | ImageItem | RasterItem | RasterFallbackItem | FormItem | MarksItem | LinkItem | TagItem | FadeItem;
+
+/** Everything up to its end is composited as one isolated group and painted at `opacity`, from 0 up to but not including 1. A pair stands outside every tag pair and may hold other pairs. Version 8, a new kind: a list with no faded element is unchanged. */
+export type FadeItem =
+  | { kind: 'fade', start: { opacity: number, path: string } }
+  | { kind: 'fade', end: true };
 
 /** One run on one line, placed: Typst's `Text` item with Caster's additions. Lengths are points and unrounded where the browser's pixels were multiplied by `PX_TO_PT`, and rounded to thousandths where the measurement's own `xToPt` and `yToPt` rounded them (the writer's arithmetic starts from the numbers it was always given). A glyph's advance stays in the font's units, because the writer divides by `upem` itself and `(advance / upem) * 1000` is not always `advance * 1000 / upem`. */
 export type TextItem = {
@@ -490,6 +507,8 @@ export type ImageItem = {
   source: number;
   /** The `cm` that puts the unit square on the painted rectangle, in page points. From `placement.cm`. */
   transform: Matrix;
+  /** Clips in force from the boxes around the picture and the edge of the page, applied in turn before `clip`. */
+  clips?: ClipPath[];
   /** The path the image is clipped to, in page points, non-zero. From `placement.clipPath`. */
   clip?: Path;
   /** From `placement.interpolate`. */

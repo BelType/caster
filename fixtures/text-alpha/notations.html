@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Colours written outside rgb()</title>
+<!-- Spec 003, requirement 13: a word in oklch(), a rule in color(srgb … / .5) and a word in what color-mix() returns. `test/textAlpha.test.ts` prints it. -->
+<style>
+@font-face { font-family: 'Source Sans 3'; src: url(../cast/SourceSans3-Variable.woff2) format('woff2'); font-weight: 200 900; font-style: normal; }
+body { margin: 0; width: 160mm; padding: 10mm; font: 12pt/1.4 'Source Sans 3', sans-serif; color: #222; }
+.red { color: oklch(0.6 0.2 30); }
+.green { color: color-mix(in srgb, rgb(0, 200, 0), rgb(0, 100, 0)); }
+hr { border: 0; border-top: 2px solid color(srgb 1 0 0 / 0.5); }
+</style>
+</head>
+<body>
+<h1>Notations</h1>
+<p><span class="red">Red</span> and <span class="green">green</span>.</p>
+<hr>
+</body>
+</html>

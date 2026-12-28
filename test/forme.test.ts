@@ -23,6 +23,7 @@ import { CasterError } from '../src/errors.ts';
 import { contentType } from '@beltype/common/mime';
 import { launchBrowser } from './launch.ts';
 import { loadWriters } from './writer.ts';
+import { printStrip, wordsOf } from './cut.ts';
 import { emitStructure } from '../src/emit/structureEmit.ts';
 import { validateList } from '../src/displayList/validate.ts';
 import * as mupdf from 'mupdf';
@@ -287,7 +288,7 @@ test('a shared writer worker that keeps blobs refuses a blob that is not its nam
       const worker = new SharedWorker(caster.formeSharedWorkerUrl(), { type: 'module', name: 'forme-kept' });
       const sent: { blobs: number, module: boolean }[] = [];
       const post = worker.port.postMessage.bind(worker.port);
-      worker.port.postMessage = (message: { blobs: unknown[], wasm?: unknown }) => { sent.push({ blobs: message.blobs.length, module: 'wasm' in message }); post(message); };
+      worker.port.postMessage = (message: { blobs: unknown[], wasm?: unknown }, transfer?: unknown) => { sent.push({ blobs: message.blobs.length, module: 'wasm' in message }); post(message, transfer as Transferable[]); };
       // A blob of 33 MiB the list names nowhere, under its own SHA-256: more than the worker keeps, so the write that hands it over leaves the worker holding nothing.
       const big = new Uint8Array(33 * 1024 * 1024);
       const bigKey = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', big)), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -322,4 +323,51 @@ test('a shared writer worker that keeps blobs refuses a blob that is not its nam
     await browser.close();
     server.close();
   }
+});
+
+test('an answer that comes after its request timed out is dropped, and the next write on the same port gets its own', async () => {
+  const server = await serve();
+  const browser = await launchBrowser();
+  try {
+    const page = await browser.newPage();
+    await page.clock.install();
+    await page.goto(`http://127.0.0.1:${(server.address() as { port: number }).port}/`);
+    await page.evaluate(async () => {
+      const load = (p: string) => import(/* webpackIgnore: true */ p);
+      const capabilities = await load('/src/capabilities.js');
+      const forme = await load('/src/emit/forme.js');
+      await capabilities.load(['forme']);
+      const { port1, port2 } = new MessageChannel();
+      // The worker, played by the test: it answers nothing to the first request until the second arrives, then answers both, the first first.
+      const asked: MessagePort[] = [];
+      port2.onmessage = ({ data }: MessageEvent<{ reply?: MessagePort }>) => {
+        asked.push(data.reply ?? port2);
+        if (asked.length === 2) asked.forEach((to, n) => to.postMessage({ bytes: new Uint8Array([n + 1]), records: '{}' }));
+      };
+      const list = () => ({ resources: { blobs: {} } });
+      const scope = globalThis as unknown as { asked: MessagePort[], first: Promise<string>, second: () => Promise<number[]> };
+      scope.asked = asked;
+      scope.first = forme.writeWithForme(list(), port1).then(() => 'answered', (error: Error) => error.name);
+      scope.second = async () => Array.from((await forme.writeWithForme(list(), port1)).bytes as Uint8Array);
+    });
+    await page.waitForFunction(() => (globalThis as unknown as { asked: unknown[] }).asked.length === 1);
+    await page.clock.fastForward(60_001);
+    assert.equal(await page.evaluate(() => (globalThis as unknown as { first: Promise<string> }).first), 'CapabilityError', 'the first write timed out');
+    assert.deepEqual(await page.evaluate(() => (globalThis as unknown as { second: () => Promise<number[]> }).second()), [2], 'the second write gets the second answer');
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
+test('in the page\'s worker forme writes a drawing as deep as the HTML parser builds one, and a picture whose alt holds half an emoji', async () => {
+  // `<html>`, `<body>` and the `<svg>` stand above the groups, and the parser stops at 512 elements. Each group fades, or the drawing would be flat.
+  const deep = `<p>before</p><svg role="img" aria-label="deep" width="100" height="40">${'<g opacity="0.99">'.repeat(500)}<rect width="50" height="20" fill="red"/>${'</g>'.repeat(500)}</svg>`;
+  // MuPDF cannot follow a page 500 groups deep, so the file's words are not read here.
+  assert.equal((await printStrip([deep], { writer: 'forme' })).refused, undefined);
+  const half = '<p>before</p><img src="/fixtures/roads/photo.png" width="40" height="40" alt="x">';
+  const printed = await printStrip([half], { writer: 'forme', adapt: "(strip, [page]) => { page.querySelector('img').alt = 'half \\ud83d'; }" });
+  assert.equal(wordsOf(printed)[0], 'before');
+  // The file keeps the half as the page holds it, as the oracle's does, and a reader shows U+FFFD.
+  assert.match(printed.bytes!.toString('latin1'), /\/Alt <FEFF00680061006C00660020D83D>/i);
 });

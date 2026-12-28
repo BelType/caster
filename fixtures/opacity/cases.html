@@ -1,0 +1,18 @@
+<style>
+  section { break-before: page; }
+  .fade { opacity: .5; }
+  .card { background: #06c; color: #fff; height: 120px; padding: 10px; position: relative; }
+  .card img { position: absolute; left: 40px; top: 40px; width: 100px; height: 60px; }
+  table { border-collapse: collapse; } td { border: 6px solid #c30; width: 80px; height: 30px; }
+  li::marker { color: #c30; }
+  u { text-decoration-thickness: 6px; text-decoration-color: #c30; text-decoration-skip-ink: none; }
+</style>
+<section><p class="fade" style="font-size:40px;line-height:50px;color:#000">HHHHHHHH</p></section>
+<section><div class="card fade">White words on the card<img alt="over" src="/fixtures/images/tile.png"></div></section>
+<section><div class="fade" style="background:#06c;padding:20px;height:120px"><div class="fade" style="background:#c30;height:60px;margin-left:40px"></div></div></section>
+<section><p>Before <span class="fade" style="background:#fc0;padding:0 6px">faded words</span> after.</p></section>
+<section><div class="fade"><ul style="padding-left:20px"><li>listed</li></ul><p><u>underlined line</u></p><table><tr><td>a</td><td>b</td></tr></table><svg aria-label="drawing" role="img" width="200" height="40" style="display:block"><rect width="80" height="40" fill="#06c"/><text x="100" y="25" font-family="F" font-size="16">drawn words</text></svg></div></section>
+<section><div class="fade" style="background:#06c;height:300px"></div></section>
+<section><svg aria-label="drawing" role="img" width="200" height="100" style="display:block" class="fade"><mask id="m"><rect width="200" height="100" fill="#808080"/></mask><linearGradient id="g"><stop offset="0" stop-color="#c30"/><stop offset="1" stop-color="#c30" stop-opacity="0"/></linearGradient><rect width="200" height="50" fill="#06c" mask="url(#m)"/><rect y="50" width="200" height="50" fill="url(#g)"/></svg></section>
+<section><p style="opacity:0">Unseen words here.</p><img alt="unseen picture" src="/fixtures/images/tile.png" style="opacity:0;width:100px;height:60px;display:block"><div style="opacity:0;background:#06c;height:40px"></div><p>Seen.</p></section>
+<section><div class="fade" style="background:#06c;height:80px;--pdf-background:linear-gradient(device-cmyk(1 0.6 0 0), device-cmyk(1 0.6 0 0));background:linear-gradient(#06c,#06c)"></div><div style="background:#06c;height:40px"></div></section>

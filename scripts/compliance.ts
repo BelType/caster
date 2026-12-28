@@ -50,6 +50,10 @@ if (!dir || !fs.existsSync(dir)) {
   process.exit(2);
 }
 const mine = fs.readdirSync(dir).filter((f) => f.endsWith('.pdf')).sort().map((f) => path.resolve(dir, f));
+if (mine.length === 0) {
+  console.error(`${dir} holds no PDF`);
+  process.exit(2);
+}
 const isLists = path.resolve(dir) === path.resolve(LISTS);
 const oracleOf = (file: string) => (isLists ? null : path.join(LISTS, path.basename(file)));
 const oracles = mine.map(oracleOf).filter((f): f is string => f !== null && fs.existsSync(f));
@@ -71,7 +75,7 @@ for (const file of mine) {
   const hasOracle = oracle !== null && fs.existsSync(oracle);
   for (const [checker, judge] of checkers) {
     const verdict = judge(file);
-    if (verdict === null) { console.log(`${name.padEnd(18)} ${checker}: not installed, skipped`); continue; }
+    if (verdict === null) { console.log(`${name.padEnd(18)} ${checker}: not installed`); failures += 1; continue; }
     const theirs = hasOracle ? judge(oracle) : null;
     const declared = DECLARED[checker];
     const expected = declared !== undefined && theirs !== null && theirs.some((r) => r.startsWith(declared)) && !verdict.some((r) => r.startsWith(declared));

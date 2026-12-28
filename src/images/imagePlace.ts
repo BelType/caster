@@ -367,14 +367,13 @@ export function placeImage(element: HTMLElement, containerRect: DOMRect, options
   const cm = roundMatrix(mul(mul(mul(mul(exif, m0), t), chain), pixelsToPage));
 
   const toPage = mul(mul(t, chain), pixelsToPage);
-  const clipBoxPx = box;
   let clipPath: PathSegment[]|undefined;
   let clipReason: string|undefined;
   if (overflows || rounded) {
     clipReason = [overflows ? `object-fit: ${objectFit} overflows the content box` : '', rounded ? 'border-radius' : '']
       .filter((r) => r !== '')
       .join(' and ');
-    clipPath = boxPath(clipBoxPx, radii).map((segment) => {
+    clipPath = boxPath(box, radii).map((segment) => {
       const mapped = segment.points.map(([x, y]) => (apply(toPage, x, y).map(round3) as [number, number]));
       if (segment.op === 'm') return ({ op: 'm', to: mapped[0] } as PathSegment);
       if (segment.op === 'l') return ({ op: 'l', to: mapped[0] } as PathSegment);
@@ -395,10 +394,10 @@ export function placeImage(element: HTMLElement, containerRect: DOMRect, options
   ];
 
   const clipCorners: [number,number][] = [
-    apply(toPage, clipBoxPx.x, clipBoxPx.y),
-    apply(toPage, clipBoxPx.x + clipBoxPx.w, clipBoxPx.y),
-    apply(toPage, clipBoxPx.x + clipBoxPx.w, clipBoxPx.y + clipBoxPx.h),
-    apply(toPage, clipBoxPx.x, clipBoxPx.y + clipBoxPx.h),
+    apply(toPage, box.x, box.y),
+    apply(toPage, box.x + box.w, box.y),
+    apply(toPage, box.x + box.w, box.y + box.h),
+    apply(toPage, box.x, box.y + box.h),
   ];
   const clipXs = clipCorners.map((c) => c[0]);
   const clipYs = clipCorners.map((c) => c[1]);

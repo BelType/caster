@@ -13,7 +13,6 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as mupdf from 'mupdf';
 import { launchBrowser } from './launch.ts';
@@ -27,6 +26,7 @@ import { compare } from '../scripts/compare.ts';
 import { CasterError } from '../src/errors.ts';
 
 import type { DisplayList } from '../src/displayList.ts';
+import { validator } from './validators.ts';
 
 const PACKAGE = path.dirname(fileURLToPath(new URL('../package.json', import.meta.url)));
 const DIST = path.join(PACKAGE, 'dist');
@@ -35,7 +35,7 @@ const FIXTURES = path.join(PACKAGE, 'fixtures');
 const IMPORTS = `<script type="importmap">${JSON.stringify({ imports: Object.fromEntries(['errors', 'data-beltype', 'flags', 'mime'].map((m) => [`@beltype/common/${m}`, `/common/${m}.js`])) })}</script>`;
 const CMYK_PROFILE = fs.readFileSync(path.join(PACKAGE, 'test', 'assets', 'default_cmyk.icc'));
 
-type Printed = { bytes: Buffer; list: DisplayList };
+type Printed = { bytes: Buffer; list: DisplayList; report: any };
 
 /** Print a fixture file, a path under `fixtures/`, as one host-strip page, and hand back the file and the list with its blobs. */
 async function printDoc(file: string, options: Record<string, unknown>, profile = false): Promise<Printed> {
@@ -70,11 +70,11 @@ async function printDoc(file: string, options: Record<string, unknown>, profile 
         },
       }, { writer, ...options, ...(profile ? { profile: Uint8Array.from(atob(profile), (c) => c.charCodeAt(0)) } : {}) });
       const { blobs, ...resources } = printed.displayList.resources;
-      return { bytes: base64(printed.bytes), list: JSON.stringify({ ...printed.displayList, resources }), blobs: Object.fromEntries(Object.entries(blobs as Record<string, Uint8Array>).map(([k, v]) => [k, base64(v)])) };
+      return { bytes: base64(printed.bytes), list: JSON.stringify({ ...printed.displayList, resources }), blobs: Object.fromEntries(Object.entries(blobs as Record<string, Uint8Array>).map(([k, v]) => [k, base64(v)])), report: JSON.parse(JSON.stringify(printed.report)) };
     }, { writer: WRITER, options, profile: profile ? CMYK_PROFILE.toString('base64') : '' });
     const list = JSON.parse(out.list);
     list.resources.blobs = Object.fromEntries(Object.entries(out.blobs).map(([k, v]) => [k, new Uint8Array(Buffer.from(v, 'base64'))]));
-    return { bytes: Buffer.from(out.bytes, 'base64'), list };
+    return { bytes: Buffer.from(out.bytes, 'base64'), list, report: out.report };
   } finally {
     await browser.close();
     server.close();
@@ -147,7 +147,7 @@ async function parity(name: string, list: DisplayList): Promise<void> {
 function verapdf(flavour: string, bytes: Buffer, name: string): string[] | null {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'caster-alpha-')), `${name}.pdf`);
   fs.writeFileSync(file, bytes);
-  const run = spawnSync('verapdf', ['--flavour', flavour, '--format', 'json', file], { encoding: 'utf8', maxBuffer: 1 << 28 });
+  const run = validator('verapdf', ['--flavour', flavour, '--format', 'json', file]);
   if (run.error || !run.stdout) return null;
   return JSON.parse(run.stdout).report.jobs.flatMap((job: any) => (job.validationResult ?? [{ details: { ruleSummaries: [{ clause: 'not validated', testNumber: 0, failedChecks: 0 }] } }])
     .flatMap((result: any) => result.details.ruleSummaries.map((rule: any) => `${rule.clause}-${rule.testNumber} (${rule.failedChecks})`)));
@@ -236,6 +236,24 @@ test('a transparent run in a CMYK ink is invisible, and a translucent ink that o
   assert.equal(states.get(ops[r2].split(' ')[0].slice(1))?.op, 'false', 'then the overprint');
   const fills = list.pages[0].items.flatMap((i) => i.kind === 'text' && i.fill.ink ? [i.fill] : []);
   assert.deepEqual(fills.map((f) => [f.alpha, f.overprint]), [[0, undefined], [0.5, 'fill']]);
+});
+
+test('a colour written outside rgb() paints text and a rule as its sRGB value, with its alpha', async () => {
+  const { list } = await printDoc('text-alpha/notations.html', {});
+  const byte = (rgb: readonly number[]) => rgb.map((c) => Math.round(c * 255));
+  const fills = new Map(list.pages[0].items.flatMap((i) => i.kind === 'text' ? [[i.text.trim(), byte(i.fill.rgb)] as const] : []));
+  assert.deepEqual([fills.get('Red'), fills.get('green')], [[222, 62, 45], [0, 150, 0]]);
+  const rules = list.pages[0].items.flatMap((i) => i.kind === 'shape' && 'rect' in i ? [[byte(i.fill.rgb), i.fill.alpha]] : []);
+  assert.deepEqual(rules, [[[255, 0, 0], 0.5]]);
+});
+
+test('SVG text is painted with its own paint: none is invisible, fill-opacity counts, and an outlined word takes its stroke’s colour and is named', async () => {
+  const { bytes, list, report } = await printDoc('text-alpha/svg.html', {});
+  const byte = (rgb: readonly number[]) => rgb.map((c) => Math.round(c * 255));
+  const fills = Object.fromEntries(list.pages[0].items.flatMap((i) => i.kind === 'text' ? [[i.text.trim(), [byte(i.fill.rgb), i.fill.alpha]] as const] : []));
+  assert.deepEqual([fills.Unfilled[1], fills.Faint, fills.Red, fills.Outlined], [0, [[0, 0, 0], 0.2], [[222, 62, 45], undefined], [[255, 0, 0], undefined]]);
+  assert.ok(read(bytes).ops.includes('3 Tr'), 'the unfilled word is written invisible');
+  assert.deepEqual(report.deferred.map((d: any) => d.feature), ['stroke on SVG text']);
 });
 
 test('veraPDF passes the alpha fixtures under ua-2 and under ua-2 with a-4', async (t) => {

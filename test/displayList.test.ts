@@ -30,7 +30,7 @@ import { photoVerdict } from '../src/images/photoRule.ts';
 import { decodePng } from '../src/images/png.ts';
 import { launchBrowser } from './launch.ts';
 
-import type { DisplayList, LinkItem, StructElement, TextItem, WriterRecords } from '../src/displayList.ts';
+import type { DisplayList, GroupItem, LinkItem, StructElement, TextItem, VectorItem, WriterRecords } from '../src/displayList.ts';
 
 const PACKAGE = path.dirname(fileURLToPath(new URL('../package.json', import.meta.url)));
 const LISTS = path.join(PACKAGE, 'fixtures', 'lists');
@@ -39,7 +39,7 @@ const COMMON = path.dirname(fileURLToPath(import.meta.resolve('@beltype/common/e
 const FONTS = path.join(PACKAGE, 'fixtures', 'specimen', 'fonts');
 const ROADS = path.join(PACKAGE, 'fixtures', 'roads');
 
-type Entry = { name: string; list: { blobs: string[] }; refused?: string };
+type Entry = { name: string; list: { blobs: string[] }; refused?: string; by?: 'hand' };
 /** Every committed list, a refused one among them. */
 const committed: Entry[] = JSON.parse(fs.readFileSync(path.join(LISTS, 'corpus.json'), 'utf8')).documents;
 /** The lists the oracle printed, each beside its file and its report. */
@@ -122,7 +122,8 @@ function recordMembers(list: DisplayList, written: WriterRecords, report?: any) 
 
 test('the records are enough for the report: recordsOf over the writer\'s records, in node, gives every member of each committed report snapshot that the list and the writer decide', { skip: oracleOnly('the snapshots are its own, its font programs\' sizes among them; compare holds forme\'s records to the members the writers share') }, async () => {
   let rows = 0;
-  for (const { name } of corpus) {
+  // A list made by hand has no report.
+  for (const { name } of corpus.filter((e) => e.by !== 'hand')) {
     const list = listOf(name);
     const { records } = await writeList(list);
     const report = JSON.parse(fs.readFileSync(path.join(LISTS, `${name}.report.json`), 'utf8'));
@@ -189,6 +190,17 @@ function assertTreeIsWritten(name: string, list: DisplayList, tree: { elements: 
     obj.forEach((value, key) => { out[String(key)] = plainOf(value); });
     return out;
   };
+  // The stream a content item stands in, the page's or the group its `/Stm` names, opens that MCID, and the stream's parent tree array gives the element back.
+  const nums = doc.getTrailer().get('Root').get('StructTreeRoot').get('ParentTree').get('Nums');
+  const parentsOf = (key: number) => { for (let i = 0; i < nums.length; i += 2) if (nums.get(i).asNumber() === key) return nums.get(i + 1); throw new Error(`${name}: the parent tree has no key ${key}`); };
+  const bytesOf = (stream: mupdf.PDFObject) => Buffer.from(stream.readStream().asUint8Array()).toString('latin1');
+  const standsIn = (page: number, stm: mupdf.PDFObject, mcid: number, element: number, where: string) => {
+    const holder = stm.isNull() ? doc.findPage(page) : stm;
+    const contents = holder.get('Contents');
+    const content = !stm.isNull() ? bytesOf(stm) : contents.isArray() ? Array.from({ length: contents.length }, (_, i) => bytesOf(contents.get(i))).join('') : bytesOf(contents);
+    assert.match(content, new RegExp(`/MCID ${mcid}\\b`), `${where}: the stream opens MCID ${mcid}`);
+    assert.equal(parentsOf(holder.get('StructParents').asNumber()).get(mcid).asIndirect(), element, `${where}: the stream's parent tree names the element`);
+  };
   const objects: number[] = [];
   const visit = (index: number, obj: mupdf.PDFObject, parent: number) => {
     const element = tree.elements[index];
@@ -213,7 +225,9 @@ function assertTreeIsWritten(name: string, list: DisplayList, tree: { elements: 
       if (entry.isNumber()) {
         assert.equal(entry.asNumber(), mcid, `${where}: /K[${j}] the MCID`);
         assert.equal(obj.get('Pg').asIndirect(), pageRefs[child.page], `${where}: /Pg`);
+        standsIn(child.page, doc.newNull(), mcid!, obj.asIndirect(), `${where}: /K[${j}]`);
       } else {
+        standsIn(child.page, entry.get('Stm'), mcid!, obj.asIndirect(), `${where}: /K[${j}]`);
         assert.equal(entry.get('MCID').asNumber(), mcid, `${where}: /K[${j}] the /MCR's MCID`);
         assert.equal(entry.get('Pg').asIndirect(), pageRefs[child.page], `${where}: /K[${j}] the /MCR's page`);
       }
@@ -279,7 +293,7 @@ test('the resolver points a destination at the first element under its target wi
   const at = (path: string) => resolved.structure.elements.findIndex((e) => e.path === path);
   assert.deepEqual(resolved.destElement, [at('D/S0/H0'), undefined], 'the Sect has no /Pg; its first child in reading order, the heading, does');
   assert.deepEqual(resolved.linkElement, [at('D/L0'), at('D/L0')]);
-  assert.deepEqual(resolved.structure.elements[at('D/L0')].children, [{ page: 0, item: 4 }, { link: 1 }], 'one element, two links: the later one is its /OBJR, as the writer always kept it');
+  assert.deepEqual(resolved.structure.elements[at('D/L0')].children, [{ page: 0, item: 4 }, { link: 0 }, { link: 1 }], 'one element, two links: both are its /OBJRs');
   assert.deepEqual(resolved.headingElement, [at('D/S0/H0')]);
   assert.throws(() => resolveStructure(tree, contents, [{ order: 0, owner: 'D/L0', dest: 'D/S1' }], {}, []), /the destination at D\/S1 has no content anywhere under it/);
   assert.throws(() => resolveStructure(tree, contents, [], {}, ['D/S0/Div1']), /the heading at D\/S0\/Div1 was pruned/);
@@ -696,4 +710,37 @@ test('in the page: one WebP painted twice is decoded once, names one blob of pix
     await browser.close();
     server.close();
   }
+});
+
+/** The list's first text item, as `item A of page P`, and its place in `page.items`. */
+function firstText(list: DisplayList): { item: TextItem; where: string } {
+  const at = list.pages[0].items.findIndex((i) => i.kind === 'text');
+  return { item: list.pages[0].items[at] as TextItem, where: `item ${at} of page 1` };
+}
+
+test('validateList refuses a list no writer could write, in a sentence that names the item or the resource', () => {
+  /** `change` returns the sentence the list must be refused in. */
+  const refused = (name: string, change: (list: DisplayList) => string) => {
+    const list = listOf(name);
+    const sentence = change(list);
+    assert.throws(() => validateList(list), (error: unknown) => error instanceof CasterError && error.message === `caster: ${sentence}`, sentence);
+  };
+  /** The first drawing of page 1 that is a group, and its place. */
+  const group = (list: DisplayList) => {
+    const at = list.pages[0].items.findIndex((i) => i.kind === 'group');
+    return { item: list.pages[0].items[at] as GroupItem, where: `item ${at} of page 1` };
+  };
+  const nested = (items: VectorItem[], kind: VectorItem['kind']): VectorItem => ({ kind, origin: { domPath: 'x', label: 'x' }, ...(kind === 'form' ? { form: items.length ? 'a' : 'gone', matrix: [1, 0, 0, 1, 0, 0] } : { table: 'rasters', source: 99 }) }) as VectorItem;
+
+  refused('cast', (list) => { const { item, where } = firstText(list); item.segments.x.pop(); const n = item.segments.firstGlyph.length; return `the text at ${where} has segments of unequal or no length (${n} first glyphs, ${n} starts, ${n - 1} positions, ${n} spaces)`; });
+  refused('cast', (list) => { const { item, where } = firstText(list); item.segments = { firstGlyph: [], start: [], x: [], spaceBefore: [] }; return `the text at ${where} has segments of unequal or no length (0 first glyphs, 0 starts, 0 positions, 0 spaces)`; });
+  refused('cast', (list) => { const { item, where } = firstText(list); item.glyphs.advances.pop(); const n = item.glyphs.ids.length; return `the text at ${where} has ${n} glyph ids, ${n - 1} advances and ${n} clusters`; });
+  refused('cast', (list) => { const { item, where } = firstText(list); item.segments.firstGlyph[0] = 1; return `the text at ${where} starts segment 0 at glyph 1; the first starts at 0, none starts before the one before it, and none past its ${item.glyphs.ids.length} glyphs`; });
+  refused('cast', (list) => { const { item, where } = firstText(list); const n = item.segments.firstGlyph.length; item.segments.firstGlyph[n - 1] = 999; return `the text at ${where} starts segment ${n - 1} at glyph 999; the first starts at 0, none starts before the one before it, and none past its ${item.glyphs.ids.length} glyphs`; });
+  refused('cast', (list) => { const { item, where } = firstText(list); delete list.resources.fonts.find((f) => f.key === item.font)!.upem; return `the text at ${where} is in the font ${item.font}, whose instance holds no units per em`; });
+  refused('vector-roads', (list) => { const { item, where } = group(list); item.items.push(nested([], 'form')); return `the drawing at ${where} names the form gone, which resources.forms does not hold`; });
+  refused('vector-roads', (list) => { const { item, where } = group(list); item.softMask = { type: 'alpha', bbox: item.bbox, items: [nested([], 'form')] }; return `the drawing at ${where} names the form gone, which resources.forms does not hold`; });
+  refused('vector-roads', (list) => { const { item } = group(list); list.resources.forms.a = { bbox: [0, 0, 1, 1], items: [] }; list.resources.forms.a.items.push(nested([item], 'form')); item.items.push(nested([item], 'form')); return 'the form a is drawn inside itself'; });
+  refused('vector-roads', (list) => { const { item, where } = group(list); item.items.push(nested([], 'raster')); return `the raster at ${where} names rasters 99, which the resources do not hold`; });
+  refused('facsimile', (list) => { const [key, image] = Object.entries(list.resources.images).find(([, i]) => i.kind === 'facsimile')!; delete image.blob; return `the facsimile ${key} (${image.domPath}) names no file`; });
 });

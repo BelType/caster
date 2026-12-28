@@ -3,7 +3,12 @@
 //   landscape.pdf one page whose MediaBox (450 x 230 pt) and CropBox (400 x 200 pt) both start at (50, 30) rather than the origin, to prove the placement honours the box a reader shows
 //   standard.pdf  one page whose text is Helvetica, a standard-14 font that is NOT embedded: the file PDF/UA-2 refuses (the 'fonts not embedded' fixture)
 //   encrypted.pdf a file that declares encryption in its trailer (pdf-lib cannot encrypt; it needs only to declare it for the refusal, which is by the declaration)
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+//   stamped.pdf   one page with a stamp annotation and its appearance
+//   linked.pdf    one page with two links whose border is 0, so they paint nothing
+//   bordered.pdf  one page with a link that has no border entry, which the standard draws 1 wide
+//   hidden-layer.pdf, layers-on.pdf   one page whose layer is listed in /OFF, and one whose layer is on
+//   red.pdf, blue.pdf   one page filled with one colour
+import { PDFDocument, PDFName, PDFString, StandardFonts, rgb } from 'pdf-lib';
 import * as fontkit from 'fontkit';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -51,3 +56,35 @@ const save = async (doc, name) => { writeFileSync(join(here, name), await doc.sa
   ctx.trailerInfo.Encrypt = ctx.register(ctx.obj({ Filter: 'Standard', V: 1, R: 2, O: ctx.obj('x'.repeat(32)), U: ctx.obj('y'.repeat(32)), P: -4 }));
   await save(doc, 'encrypted.pdf');
 }
+
+const squarePage = async (color = rgb(0.5, 0.5, 0.5)) => {
+  const doc = await fresh();
+  const page = doc.addPage([100, 100]);
+  page.drawRectangle({ x: 0, y: 0, width: 100, height: 100, color });
+  return { doc, page, ctx: doc.context };
+};
+const annotate = (page, ctx, ...annots) => page.node.set(PDFName.of('Annots'), ctx.obj(annots.map((annot) => ctx.register(ctx.obj({ Type: 'Annot', ...annot })))));
+const link = (extra) => ({ Subtype: 'Link', Rect: [10, 10, 90, 30], A: { S: 'URI', URI: PDFString.of('https://example.org/') }, ...extra });
+{
+  const { doc, page, ctx } = await squarePage();
+  const appearance = ctx.register(ctx.stream('1 0 0 rg 0 0 40 20 re f', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 40, 20] }));
+  annotate(page, ctx, { Subtype: 'Stamp', Rect: [30, 40, 70, 60], AP: { N: appearance } });
+  await save(doc, 'stamped.pdf');
+}
+{
+  const { doc, page, ctx } = await squarePage();
+  annotate(page, ctx, link({ Border: [0, 0, 0] }), link({ BS: { W: 0 } }));
+  await save(doc, 'linked.pdf');
+}
+{
+  const { doc, page, ctx } = await squarePage();
+  annotate(page, ctx, link({}));
+  await save(doc, 'bordered.pdf');
+}
+for (const [name, off] of [['hidden-layer.pdf', true], ['layers-on.pdf', false]]) {
+  const { doc, ctx } = await squarePage();
+  const layer = ctx.register(ctx.obj({ Type: 'OCG', Name: PDFString.of('notes') }));
+  doc.catalog.set(PDFName.of('OCProperties'), ctx.obj({ OCGs: [layer], D: { Order: [layer], ...(off ? { OFF: [layer] } : {}) } }));
+  await save(doc, name);
+}
+for (const [name, color] of [['red.pdf', rgb(1, 0, 0)], ['blue.pdf', rgb(0, 0, 1)]]) await save((await squarePage(color)).doc, name);

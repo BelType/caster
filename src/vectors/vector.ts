@@ -15,6 +15,7 @@
  *
  * @packageDocumentation
  */
+import type { Fade } from '../walk/fade.ts';
 import { COLUMN_WIDTH_PX, PX_TO_PT } from '../coordinates/units.ts';
 import { activeFrame, quantisePx, toLocal, toLocalOn } from '../coordinates/frame.ts';
 import { IDENTITY, mul } from '../coordinates/matrix.ts';
@@ -137,6 +138,10 @@ export type VectorRequest = {
   /** The column the item landed in, which is the PDF page. */
   page: number;
   node: VectorNode;
+  /** The faded elements around it (`walk/fade.ts`); absent where there is none. */
+  fade?: Fade;
+  /** Set where the page's edge or a slice wrapper cuts it: what of the page it shows in, for its `Figure`'s box. */
+  cutPt?: [bottom: number, top: number];
 };
 
 /** A vector request with the DOM index the emitter interleaves it on. */
@@ -235,14 +240,41 @@ export function quantiseIfFramed(m: Matrix): Matrix {
 /** `IDENTITY`, re-exported so the geometry modules need one matrix import. */
 export { IDENTITY };
 
+/** The notations the browser computes a colour in besides `rgb()`, and the two that stand for them in a value. A bare name is not one. */
+export function isCssColor(token: string): boolean {
+  return /^(#[0-9a-f]{3,8}$|(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix)\()/i.test(token.trim());
+}
+
+/** By the text of the colour, what the browser made of it. */
+const converted: Map<string, { rgb: [number,number,number]; alpha: number; }> = new Map();
+
+/** The browser's own conversion to sRGB, clipped to it and in whole 255ths. The probe needs a place in the document: a detached element has no computed colour. */
+function convertColor(text: string): { rgb: [number,number,number]; alpha: number; } {
+  const held = converted.get(text);
+  if (held) return held;
+  const probe = document.createElement('span');
+  probe.style.setProperty('display', 'none', 'important');
+  probe.style.setProperty('color', `color(from ${text} srgb r g b / alpha)`, 'important');
+  if (probe.style.color === '') throw new CasterError(`vector: cannot parse colour ${JSON.stringify(text)}`);
+  document.documentElement.append(probe);
+  // `color(srgb r g b)`, with ` / a` where the alpha is below 1; a channel that has no value is `none`, which paints as 0.
+  const [r, g, b, a = 1] = getComputedStyle(probe).color.replace(/^color\(srgb|\)$/g, '').split(/[\s/]+/).filter((t) => t !== '').map((t) => Number(t) || 0);
+  probe.remove();
+  const byte = (c: number) => Math.round(Math.min(1, Math.max(0, c)) * 255) / 255;
+  const answer: { rgb: [number,number,number]; alpha: number; } = { rgb: [byte(r), byte(g), byte(b)], alpha: a };
+  converted.set(text, answer);
+  return answer;
+}
+
 /**
- * `rgb(a, b, c)` and `rgba(a, b, c, d)` as PDF operands plus an alpha.
+ * A CSS colour as PDF operands plus an alpha: `rgb()` and `rgba()` read here, every other notation converted by the browser.
  *
- * @throws {CasterError} The value is not empty, `none` or `transparent` and carries fewer than three numbers.
+ * @throws {CasterError} The value is not empty, `none` or `transparent` and is no colour that can be read; a bare name is refused.
  */
 export function parseCssColor(color: string): { rgb: [number,number,number]; alpha: number; } {
   const text = color.trim();
   if (text === '' || text === 'none' || text === 'transparent') return { rgb: [0, 0, 0], alpha: 0 };
+  if (isCssColor(text) && !/^rgba?\(/i.test(text)) return convertColor(text);
   const numbers = text.match(/[\d.]+(?:%)?/g);
   if (!numbers || numbers.length < 3) throw new CasterError(`vector: cannot parse colour ${JSON.stringify(color)}`);
   const channel = (token: string): number => (token.endsWith('%') ? Number.parseFloat(token) / 100 : Number(token) / 255);

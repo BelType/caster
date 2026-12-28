@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SVG text and its paint</title>
+<!-- Spec 003, requirements 12 and 17: `<text>` with `fill: none`, with a `fill-opacity`, with a `fill` in oklch(), and with no fill and a red stroke. `test/textAlpha.test.ts` prints it. -->
+<style>
+@font-face { font-family: 'Source Sans 3'; src: url(../cast/SourceSans3-Variable.woff2) format('woff2'); font-weight: 200 900; font-style: normal; }
+body { margin: 0; width: 160mm; padding: 10mm; font: 12pt/1.4 'Source Sans 3', sans-serif; color: #222; }
+</style>
+</head>
+<body>
+<h1>SVG paint</h1>
+<svg width="300" height="120" role="img" aria-label="four words" font-family="Source Sans 3" font-size="16">
+<text x="0" y="20" fill="none">Unfilled</text>
+<text x="0" y="45" fill="#000" fill-opacity="0.2">Faint</text>
+<text x="0" y="70" style="fill: oklch(0.6 0.2 30)">Red</text>
+<text x="0" y="95" fill="none" stroke="#f00">Outlined</text>
+</svg>
+</body>
+</html>

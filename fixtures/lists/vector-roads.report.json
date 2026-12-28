@@ -22560,41 +22560,6 @@
    }
   },
   {
-   "path": "div[12]/div[0]/div[0]/div[0]",
-   "owner": "artifact:paint:div[12]/div[0]/div[0]/div[0]",
-   "kind": "group",
-   "label": "box:state",
-   "page": 1,
-   "paintIndex": 586,
-   "artifact": true,
-   "extGState": "GT2",
-   "params": {
-    "ca": 0.5
-   }
-  },
-  {
-   "path": "div[12]/div[0]/div[0]/div[0]",
-   "owner": "artifact:paint:div[12]/div[0]/div[0]/div[0]",
-   "kind": "group",
-   "label": "box",
-   "page": 1,
-   "paintIndex": 586,
-   "artifact": true,
-   "geometry": [
-    62.344,
-    158.078,
-    151.875,
-    202.257
-   ],
-   "reason": "opacity 0.5 over 5 painting children",
-   "form": "Fm13",
-   "params": {
-    "opacity": 0.5,
-    "blend": "Normal",
-    "children": 5
-   }
-  },
-  {
    "path": "div[12]/div[1]/div[0]",
    "owner": "artifact:paint:div[12]/div[1]/div[0]",
    "kind": "shading",
@@ -25232,5 +25197,5 @@
    "source": "documentElement"
   }
  ],
- "bytes": 288516
+ "bytes": 288858
 }

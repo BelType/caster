@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { confessionsOf, createReport, recordProblem, stage } from '../src/report.ts';
 import { clearPageGeometry, setPageGeometry } from '../src/coordinates/pageGeometry.ts';
 import { ZoomError } from '../src/errors.ts';
+import { cutAndPrint, SMALL_PAGE } from './cut.ts';
 
 test('a fresh report carries the run\'s options and empty lists', () => {
   const report = createReport({ shaper: 'harfbuzz' });
@@ -51,4 +52,15 @@ test('a confession\'s region is in the page\'s CSS px, from its top-left, and cl
   } finally {
     clearPageGeometry();
   }
+});
+
+test('what the text asks for and is not painted is named, once for each element', async () => {
+  const printed = await cutAndPrint('<p style="text-shadow: 2px 2px red">A shaded line of words</p><h1 style="-webkit-text-stroke: 1px red">Stroked</h1><h2 style="font-size-adjust: 0.6">Adjusted</h2><h3 style="-webkit-text-stroke: 1px red; color: transparent">Outlined</h3>', SMALL_PAGE);
+  assert.equal(printed.refused, undefined);
+  assert.deepEqual(printed.report.deferred.map((d: any) => [d.path.replace(/.*\//, ''), d.feature, d.paintedAs]), [
+    ['p[0]', 'text-shadow', 'nothing: the text is painted without its shadow'],
+    ['h1[0]', '-webkit-text-stroke', 'nothing: the glyphs are filled and not stroked'],
+    ['h2[0]', 'font-size-adjust', 'nothing: the glyphs are set at the font-size as written'],
+    ['h3[0]', '-webkit-text-stroke', "the glyphs filled in the stroke's colour"],
+  ]);
 });

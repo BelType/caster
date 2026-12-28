@@ -26,7 +26,7 @@ import { CasterError } from '../errors.ts';
 import { ColorEmitter } from '../colour/colorResources.ts';
 import { ShadingBuilder } from '../vectors/shading.ts';
 import { TransparencyBuilder } from '../vectors/transparency.ts';
-import { ResourceScope, holdsOpenBlend, vectorOperators } from '../vectors/vectorEmit.ts';
+import { ResourceScope, clipOperators, holdsOpenBlend, vectorOperators } from '../vectors/vectorEmit.ts';
 import { embedFace } from '../fonts/fontEmbed.ts';
 import { createImageContext, embedImage, useOnPage } from '../images/imageEmbed.ts';
 import { embedFacsimiles, reopenFacsimile } from '../images/facsimile.ts';
@@ -37,7 +37,7 @@ import { buildToUnicode } from '../fonts/toUnicode.ts';
 import { samplesFromRgba, samplesOf } from '../images/samples.ts';
 import { MARK_STROKE_PT, circleSegments } from '../coordinates/printMarks.ts';
 import { buildOutline } from './outline.ts';
-import { ATTRIBUTE_KEYS, PDF_1_7_NAMESPACE, validateList } from '../displayList/validate.ts';
+import { ATTRIBUTE_KEYS, PDF_1_7_NAMESPACE, itemCmyk, validateList } from '../displayList/validate.ts';
 
 /** What wrote the file, for the Info dictionary and the XMP packet alike. Named once here rather than at the two call sites, so the two can never disagree — a reader is entitled to consult either. */
 const PRODUCER = 'BelType Caster';
@@ -207,10 +207,24 @@ export async function emitStructure(list: DisplayList): Promise<WriterResult> {
     const pageStreams = [];
     // The MCID of each content start, by page and by the start's index in the page's items: the writer's own numbering, 0, 1, 2 … in item order on each page.
     const mcidAt: Map<number,number>[] = [];
+    // The faded pairs' groups, in the order they close; their streams are written once the colour objects are.
+    const fadeForms: FadeForm[] = [];
     let kernAdjustments = 0;
     let actualTextSpans = 0;
     for (const [page, { items }] of list.pages.entries()) {
-        const operators: PDFOperator[] = [];
+        // The stream being written, the page's or an open pair's, with its names, its MCIDs and whether it holds an ink; `outer` keeps those around it.
+        let operators: PDFOperator[] = [];
+        let scope = pageScopes[page];
+        let own: number[] = [];
+        let cmyk = false;
+        const outer: { operators: PDFOperator[]; scope: ResourceScope; own: number[]; cmyk: boolean; opacity: number; }[] = [];
+        // A group names its own pictures, and the page does not.
+        const nameOf = (embedded: EmbeddedImage): PDFName => {
+            if (outer.length === 0)
+                return useOnPage(imageContext, embedded, pages[page], page);
+            scope.xobjects.set(embedded.name.asString().slice(1), embedded.ref);
+            return embedded.name;
+        };
         const pageMcids = new Map<number,number>();
         mcidAt.push(pageMcids);
         // The marked-content sequence the item being written sits in: `artifact` for one that owns no structure element, `group` for one that does.
@@ -227,12 +241,33 @@ export async function emitStructure(list: DisplayList): Promise<WriterResult> {
         // A paint's constant alpha (*transparent text is invisible text*, S110): the vector items' shared `/ExtGState` for that `/ca`, named on the page.
         const alphaState = (alpha: number): PDFOperator => {
             const state = transparency.state({ ca: alpha });
-            pageScopes[page].extGStates.set(state.name, state.ref);
+            scope.extGStates.set(state.name, state.ref);
             return pdf().PDFOperator.of(pdf().PDFOperatorNames.SetGraphicsStateParams, [pdf().PDFName.of(state.name)]);
         };
         for (const [at, item] of items.entries()) {
             if (item.kind !== 'tag' && item.kind !== 'text' && item.kind !== 'link')
                 closeLine();
+            if (outer.length > 0)
+                cmyk = cmyk || itemCmyk(list, item);
+            if (item.kind === 'fade') {
+                if ('start' in item) {
+                    outer.push({ operators, scope, own, cmyk, opacity: item.start.opacity });
+                    operators = [];
+                    scope = new ResourceScope();
+                    own = [];
+                    cmyk = false;
+                    continue;
+                }
+                const around = outer.pop() as (typeof outer)[number];
+                const name = `Fm${transparency.forms++}`;
+                const ref = context.nextRef();
+                fadeForms.push({ ref, page, mcids: own, parents: [], operators, scope, cmyk });
+                ({ operators, scope, own } = around);
+                cmyk = cmyk || around.cmyk;
+                scope.xobjects.set(name, ref);
+                operators.push(pdf().PDFOperator.of(pdf().PDFOperatorNames.PushGraphicsState), alphaState(around.opacity), pdf().PDFOperator.of(pdf().PDFOperatorNames.DrawObject, [pdf().PDFName.of(name)]), pdf().PDFOperator.of(pdf().PDFOperatorNames.PopGraphicsState));
+                continue;
+            }
             if (item.kind === 'tag') {
                 if ('end' in item) {
                     closeLine();
@@ -252,6 +287,7 @@ export async function emitStructure(list: DisplayList): Promise<WriterResult> {
                     artifact = false;
                     group = { element: start.element, page, mcid: pageMcids.size };
                     pageMcids.set(at, group.mcid);
+                    own.push(group.mcid);
                     // pdf-lib's PDFOperatorArg union has no PDFDict member, so the inline property list is written as the literal it serialises to anyway.
                     operators.push(pdf().PDFOperator.of(pdf().PDFOperatorNames.BeginMarkedContentSequence, [pdf().PDFName.of(element.type), `<</MCID ${group.mcid}>>`]));
                 }
@@ -285,7 +321,7 @@ export async function emitStructure(list: DisplayList): Promise<WriterResult> {
             }
             if (item.kind === 'image') {
                 const embedded = (embeddedImages[item.source] as EmbeddedImage);
-                const name = useOnPage(imageContext, embedded, pages[page], page);
+                const name = nameOf(embedded);
                 operators.push(...imageOperators(item, name, embedded.info.path === 'form' ? [embedded.info.width, embedded.info.height] : null));
                 imageUses.push({ page, item: at, source: item.source, name: name.asString().slice(1), hash: embedded.hash, info: embedded.info });
                 continue;
@@ -296,7 +332,7 @@ export async function emitStructure(list: DisplayList): Promise<WriterResult> {
                 if (!embedded)
                     throw new CasterError(`caster: no raster for the colour cluster ${JSON.stringify(cluster.text)}`);
                 // A picture is not a text object, so the open line was closed before it, above, and the next run reopens it. The `/Span` around it carries no MCID and is therefore not a content item — which is what makes it legal inside the group's own `BDC`, and is exactly the mechanism E4 (`font-embedding.md`) already uses for a glyph whose ToUnicode cannot name it.
-                const name = useOnPage(imageContext, embedded, pages[page], page);
+                const name = nameOf(embedded);
                 // `q … Q` around the whole of it, for the reason of E7 (`images.md`): a `cm` is not undone by anything else, and a picture that left one behind would move every word after it on the page. The chain of E10 (`coordinates-and-pages.md`), when the cluster carries one, goes inside the same pair.
                 const chained = lineWrap(item.chain);
                 operators.push(pdf().PDFOperator.of(pdf().PDFOperatorNames.BeginMarkedContentSequence, [pdf().PDFName.of('Span'), `<</ActualText <FEFF${utf16beHexOf((item.actualText as string))}> >>`]), pdf().PDFOperator.of(pdf().PDFOperatorNames.PushGraphicsState), ...chained.open, pdf().PDFOperator.of(pdf().PDFOperatorNames.ConcatTransformationMatrix, (item.transform as Matrix).map((n) => pdf().PDFNumber.of(n))), pdf().PDFOperator.of(pdf().PDFOperatorNames.DrawObject, [name]), ...chained.close, pdf().PDFOperator.of(pdf().PDFOperatorNames.PopGraphicsState), pdf().PDFOperator.of(pdf().PDFOperatorNames.EndMarkedContent));
@@ -339,18 +375,29 @@ export async function emitStructure(list: DisplayList): Promise<WriterResult> {
             const vector = (item as PlacedVector);
             // A BDC/EMC pair may sit inside a text object but a path may not, so the open line was closed before the geometry, above — and if that line was wrapped in the `q <cm>` of E10 (`coordinates-and-pages.md`), the `Q` went with it. Nesting rather than interleaving: every `q` the emitter opens is closed before the next one is opened, whether it came from `lineWrap` or from a vector item's own chain.
             // One by one, as the slices below: a drawing's operators can outnumber the call arguments the engine's stack holds.
-            for (const op of vectorOperators(vector, vectorContext, pageScopes[page], artifact)) operators.push(op);
+            for (const op of vectorOperators(vector, vectorContext, scope, artifact)) operators.push(op);
         }
         closeLine();
         // A blend no group isolates mixes with the page, so the page's group is its blending space (Egildo's ruling 15a of the Rust writer): the document's sRGB profile, as Chromium's page is an RGB stacking context.
-        if (vectorContext.blendingSpace && items.some((item) => (item.kind === 'shape' || item.kind === 'group' || item.kind === 'form' || (item.kind === 'raster' && 'table' in item)) && holdsOpenBlend(item as PlacedVector)))
+        // A blend inside a faded pair is isolated by the pair.
+        let depth = 0;
+        const openBlend = items.some((item) => {
+            if (item.kind === 'fade')
+                depth += 'start' in item ? 1 : -1;
+            return depth === 0 && (item.kind === 'shape' || item.kind === 'group' || item.kind === 'form' || (item.kind === 'raster' && 'table' in item)) && holdsOpenBlend(item as PlacedVector);
+        });
+        if (vectorContext.blendingSpace && openBlend)
             pages[page].node.set(pdf().PDFName.of('Group'), context.obj({ Type: 'Group', S: 'Transparency', CS: vectorContext.blendingSpace() }));
         pageScopes[page].applyToPage(context, pages[page]);
         // pdf-lib takes the operators as call arguments, and a page of a large drawing holds tens of thousands, so they go in slices.
         for (let at = 0; at < operators.length; at += 10_000) pages[page].pushOperators(...operators.slice(at, at + 10_000));
         pageStreams.push(`${operators.map((op) => op.toString()).join('\n')}\n`);
     }
-    const built = buildStructure(context, pages, list, mcidAt, linkItems.sort((a, b) => a.item.order - b.item.order));
+    // The keys of the groups that hold content come after the pages' and the links'.
+    fadeForms.filter((fade) => fade.mcids.length > 0).forEach((fade, n) => {
+        fade.key = list.pages.length + linkItems.length + n;
+    });
+    const built = buildStructure(context, pages, list, mcidAt, linkItems.sort((a, b) => a.item.order - b.item.order), fadeForms);
     // --- E12F (`structure-tree.md`): the two catalog entries a reader expects and no rule demands ---
     if (list.outline.length > 0) {
         const headings = [];
@@ -380,6 +427,27 @@ export async function emitStructure(list: DisplayList): Promise<WriterResult> {
     const faces: CidFontStats[] = list.resources.fonts.map((instance) => fonts.get(instance.key).finish());
     // The colour resources go on last: a resource name is allocated the first time an element asks for it, so the complete set is only known once every page has been emitted.
     const colourRecord = colour ? await colour.finish(pages, pdfDoc.catalog, !smooth) : undefined;
+    // The faded pairs' groups: the page's fonts and colour spaces, and only the states and XObjects each one's content names.
+    for (const { ref, page, key, operators, scope, cmyk } of fadeForms) {
+        const content = `${operators.map((op) => op.toString()).join('\n')}\n`;
+        for (const state of colour?.resources.extGStates.values() ?? []) {
+            if (content.includes(`/${state.resource} gs`))
+                scope.extGStates.set(state.resource, state.ref);
+        }
+        context.assign(ref, context.flateStream(content, {
+            Type: 'XObject',
+            Subtype: 'Form',
+            FormType: 1,
+            BBox: list.pages[page].boxes.media,
+            Group: { S: 'Transparency', I: true, K: false, ...(cmyk ? {} : { CS: vectorContext.blendingSpace?.() ?? pdf().PDFName.of('DeviceRGB') }) },
+            ...(key !== undefined ? { StructParents: key } : {}),
+            Resources: {
+                ...scope.dictionary(context),
+                Font: context.obj(Object.fromEntries([...fonts].map(([id, font]) => [(names[page].get(id) as PDFName).asString().slice(1), font.ref]))),
+                ...(colour ? { ColorSpace: colour.resources.colorSpaces() } : {}),
+            },
+        }));
+    }
     const info = {
         language: list.info.lang,
         title: list.info.title,
@@ -410,6 +478,20 @@ export async function emitStructure(list: DisplayList): Promise<WriterResult> {
     };
     return { bytes, records, pageStreams };
 }
+/** One faded pair's transparency group, its stream not yet written. */
+type FadeForm = {
+    ref: PDFRef;
+    page: number;
+    /** The MCIDs that stand in this stream, and the elements that own them, by MCID. */
+    mcids: number[];
+    parents: PDFRef[];
+    /** Its key in the ParentTree, when it holds any content. */
+    key?: number;
+    operators: PDFOperator[];
+    scope: ResourceScope;
+    /** It holds a CMYK or spot ink, so its group takes the page's space. */
+    cmyk: boolean;
+};
 /**
  * One image: the clip, the matrix, the `Do`.
  *
@@ -421,6 +503,8 @@ export async function emitStructure(list: DisplayList): Promise<WriterResult> {
  */
 function imageOperators(image: ImageItem, name: PDFName, formSize: [number,number]|null = null): PDFOperator[] {
     const operators: PDFOperator[] = [pdf().PDFOperator.of(pdf().PDFOperatorNames.PushGraphicsState)];
+    for (const around of image.clips ?? [])
+        operators.push(...clipOperators(around));
     const clip = image.clip;
     if (clip) {
         for (const segment of clip) {
@@ -562,7 +646,7 @@ function elementOf(elements: StructElement[], index: number, what: string): Stru
  * @param linkItems - The list's link items with the page each sits on, in `order`.
  * @throws {CasterError} Two elements with one `/ID`; a trailer with no Root. The tree's own shape and the links' orders are `validateList`'s, checked before the writer starts.
  */
-function buildStructure(context: PDFContext, pages: PDFPage[], list: DisplayList, mcidAt: Map<number,number>[], linkItems: { item: LinkItem; page: number; }[]): BuildResult {
+function buildStructure(context: PDFContext, pages: PDFPage[], list: DisplayList, mcidAt: Map<number,number>[], linkItems: { item: LinkItem; page: number; }[], fadeForms: FadeForm[]): BuildResult {
     const elements = list.structure.elements;
     const pageCount = list.pages.length;
     // The tree is one, `validateList` has seen to it: each element's parent is the element that lists it, and the root's is -1.
@@ -605,17 +689,23 @@ function buildStructure(context: PDFContext, pages: PDFPage[], list: DisplayList
     }
     const refs = elements.map(() => context.nextRef());
     const rootRef = context.nextRef();
-    const parentsByPage: PDFRef[][] = Array.from({ length: pageCount }, () => []);
+    const parentsByPage: (PDFRef|null)[][] = Array.from({ length: pageCount }, () => []);
     const parentsByAnnot: PDFRef[] = [];
     /** Every element that carries an `/ID`, in the array's order. */
     const idRefs: { id: string; ref: PDFRef; }[] = [];
     const contentsOf = (element: StructElement) => element.children.filter((c): c is { page: number, item: number } => typeof c === 'object' && 'page' in c);
+    const fadeOf = (page: number, mcid: number) => fadeForms.find((fade) => fade.page === page && fade.mcids.includes(mcid));
     elements.forEach((element, index) => {
         const ref = refs[index];
         const contents = contentsOf(element);
         const mcidOf = (c: { page: number, item: number }) => mcidAt[c.page].get(c.item) as number;
-        for (const c of contents)
-            parentsByPage[c.page][mcidOf(c)] = ref;
+        for (const c of contents) {
+            // The page's array and each group's own hold null where the MCID stands in another stream.
+            const fade = fadeOf(c.page, mcidOf(c));
+            parentsByPage[c.page][mcidOf(c)] = fade ? null : ref;
+            if (fade)
+                fade.parents[mcidOf(c)] = ref;
+        }
         // A single page behind every content item lets /K carry bare integers and the element carry /Pg; content on two pages has to name its page per item through /MCR dictionaries, and then /Pg would be a lie.
         const onePage = contents.length > 0 && contents.every((c) => c.page === contents[0].page);
         const kids = element.children.map((child) => {
@@ -625,7 +715,8 @@ function buildStructure(context: PDFContext, pages: PDFPage[], list: DisplayList
                 parentsByAnnot[child.link] = ref;
                 return context.obj({ Type: 'OBJR', Pg: pages[linkItems[child.link].page].ref, Obj: annotRefs[child.link] });
             }
-            return onePage ? mcidOf(child) : context.obj({ Type: 'MCR', Pg: pages[child.page].ref, MCID: mcidOf(child) });
+            const stream = fadeOf(child.page, mcidOf(child))?.ref;
+            return onePage && !stream ? mcidOf(child) : context.obj({ Type: 'MCR', Pg: pages[child.page].ref, ...(stream ? { Stm: stream } : {}), MCID: mcidOf(child) });
         });
         const attributes = (element.attributes ?? []).map(attributeObject);
         if (element.id)
@@ -651,12 +742,15 @@ function buildStructure(context: PDFContext, pages: PDFPage[], list: DisplayList
         }));
     });
     // One flat number tree: page keys first, then one key per annotation. A page entry is an array indexed by MCID; an annotation entry is the element itself. Nothing here needs /Kids until a document has thousands of pages.
-    const nums: (number|PDFRef[]|PDFRef)[] = [];
+    const nums: (number|(PDFRef|null)[]|PDFRef)[] = [];
     parentsByPage.forEach((pageRefs, page) => {
         pages[page].node.set(pdf().PDFName.of('StructParents'), pdf().PDFNumber.of(page));
-        nums.push(page, pageRefs);
+        nums.push(page, Array.from(pageRefs, (ref) => ref ?? null));
     });
     parentsByAnnot.forEach((ref, index) => nums.push(pageCount + index, ref));
+    const keyed = fadeForms.filter((fade) => fade.key !== undefined);
+    for (const fade of keyed)
+        nums.push(fade.key as number, Array.from(fade.parents, (ref) => ref ?? null));
     const parentTreeRef = context.register(context.obj({ Nums: nums }));
     // The /IDTree is a name tree and a name tree's keys are sorted by byte value (7.9.6), so the sort is a plain code-unit comparison of the ids as written rather than a locale one. One flat node: /Kids exists for a tree with more keys than a reader wants to scan, and a document's worth of table cells is not that. Duplicates are the one thing that would make the tree a lie, so they throw here rather than being resolved to whichever came last.
     const sortedIds = [...idRefs].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -673,7 +767,7 @@ function buildStructure(context: PDFContext, pages: PDFPage[], list: DisplayList
         ...(namespaceRef ? { Namespaces: olderRef ? [namespaceRef, olderRef] : [namespaceRef] } : {}),
         ...(list.structure.roleMap ? { RoleMap: Object.fromEntries(list.structure.roleMap.map(({ type, mapped }) => [type, pdf().PDFName.of(mapped)])) } : {}),
         ParentTree: parentTreeRef,
-        ParentTreeNextKey: pageCount + parentsByAnnot.length,
+        ParentTreeNextKey: pageCount + parentsByAnnot.length + keyed.length,
         ...(idTreeRef ? { IDTree: idTreeRef } : {}),
     }));
     // The catalog is reached the way the plan asks for it, through the trailer, rather than through the PDFDocument wrapper: the builder is handed a context and nothing else, which is the shape a replacement writer would have to offer.

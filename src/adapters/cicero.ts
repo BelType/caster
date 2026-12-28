@@ -10,7 +10,8 @@
  * @packageDocumentation
  */
 
-import { addWordTo, hasWordOn, posOf } from '@beltype/common/data-beltype';
+import { isCssColor, parseCssColor } from '../vectors/vector.ts';
+import { GENERATED_ATTRIBUTE, addWordTo, hasWordOn, posOf } from '@beltype/common/data-beltype';
 import { CasterError } from '../errors.ts';
 import { PX_TO_PT } from '../coordinates/units.ts';
 import { domPathOf } from '../measure/textMeasure.ts';
@@ -18,8 +19,11 @@ import { ARTIFACT_ATTRIBUTE } from '../walk/structure.ts';
 import { backgroundTile, functionCall, gradientTile, splitTopLevel } from '../vectors/cssBoxes.ts';
 import { lengthPercentage, shapeTokens } from '../vectors/pathData.ts';
 import { TABLE_REPEAT_ATTRIBUTE } from '../walk/tableModel.ts';
+import { declaredStyles, type DeclaredStyles } from './counterStyles.ts';
 import { deriveIntervals } from './intervals.ts';
-import { GENERATED_CLASS, pairsOf, reify, resolveGenerated } from './reify.ts';
+import { GENERATED_CLASS, isCopiedPerPage, pairsOf, reify, resolveGenerated } from './reify.ts';
+
+export { RUNNING_PROPERTY, isCopiedPerPage } from './reify.ts';
 
 import type { PageStrip, StripPage } from './strip.ts';
 import type { DerivationNote } from './intervals.ts';
@@ -93,7 +97,8 @@ export function adaptCicero(doc: Document, { note }: { note?: (note: DerivationN
   };
 
   // Every margin cell's generated text, read on every page before any page is lifted: a lift writes to the document, and a read after a write makes the browser restyle it first (see `marginTextsOf`).
-  const marginTexts = pageElements.map((element, index) => marginTextsOf(element, index));
+  const declared = declaredStyles(strip.ownerDocument);
+  const marginTexts = pageElements.map((element, index) => marginTextsOf(element, index, declared));
 
   pageElements.forEach((element, index) => {
     // R3: the elements on page N, in flow order, are the root slot's assigned nodes. Never `<beltype-root>`'s light DOM directly — unassigned originals live there (a composed block's source, a fixed box's source) and are not rendered.
@@ -244,6 +249,11 @@ export function isEngineMark( element: Element) {
   return ENGINE_MARKS.some((word) => hasWordOn(element, word));
 }
 
+/** The engine's `sourceOf` answer. Its wrapper round a sliced box (`shell`) is a copy of nothing the author wrote, so the box inside it is the one asked. */
+function askedSource(root: CiceroRoot, element: Element): Element|null {
+  return root.sourceOf?.(element) ?? (hasWordOn(element, 'shell') && element.children.length === 1 ? root.sourceOf?.(element.children[0]!) ?? null : null);
+}
+
 /**
  * Element-by-element pairing (*a continuation mirrors its source element by element*, S29): every element under a clone, paired with its twin under the original the clone is a fragment of — a continuation and a first fragment alike, since *the engine stopped showing the original* (S47) made both clones.
  *
@@ -265,7 +275,8 @@ export function pairTrees(clone: Element, source: Element, twins: Map<Element,El
   const pair = (cloneEl: Element, twin: Element) => {
     // A box Cicero kept and did not display (*a box Cicero kept and did not display is on no page*, S67): since *every branch gets a place* (2026-09-21) a box outside a fragment's interval stays in the clone, in its place among its siblings, with the word `away` (the engine's `display: none`) and its text emptied, so that the author's structural selectors read on every page what they read in the source. It is on this page in no sense the printer cares about, so it gets no twin and nothing under it does — paired, it reached the structure tree as an element with no content, and a heading among them refused the export as a destination no page could name. Its siblings still align by position, which is why the count below goes on including it.
     if (isNotDisplayed(cloneEl)) return;
-    if (cloneEl.tagName !== twin.tagName && cloneEl.children.length === 1 && isEngineMark(cloneEl)) {
+    // The slice wrapper is a `<div>`, so it is told by its word before any tag is compared: a sliced `<div>` has its tag.
+    if (hasWordOn(cloneEl, 'shell') && cloneEl.children.length === 1) {
       pair(cloneEl.children[0], twin);
       return;
     }
@@ -284,9 +295,11 @@ export function pairTrees(clone: Element, source: Element, twins: Map<Element,El
     // A repeated group's copy (the `artifact` word) has no twin, and it stands for a group the source already holds: both leave the alignment, the copy from the clone and the source's group of the same tag from the twin's children, so the rows that continue still line up with their own source rows.
     // A fixed box or a running element written inside the block stays in the original and leaves every clone (`isCopiedPerPage`, 2026-11-08), so it leaves the twin's children too.
     const twinKids = [...twin.children].filter((k) => !isCopiedPerPage(k));
-    // The second moment of reification (S79) writes where the page answers: `content: string(family)` reads the family's name in a clone on a page and nothing in its original, which stands on none. So a clone's generated span may have no twin, and it leaves the alignment.
+    // The second moment of reification (S79) writes where the page answers: `content: string(family)` reads the family's name in a clone on a page and nothing in its original, which stands on none, and so does a marker that reads the page. So a clone's generated span or marker may have no twin, and it leaves the alignment.
+    const isMarker = (k: Element) => k.getAttribute(GENERATED_ATTRIBUTE) === 'marker';
+    const markerHasTwin = twinKids.some(isMarker);
     const generatedHasTwin = twinKids.some((k) => k.classList.contains(GENERATED_CLASS));
-    const cloneKids = [...cloneEl.children].filter((k) => !hasWordOn(k, 'break') && !hasWordOn(k, 'fill') && !hasWordOn(k, ARTIFACT_WORD) && (generatedHasTwin || !k.classList.contains(GENERATED_CLASS)));
+    const cloneKids = [...cloneEl.children].filter((k) => !hasWordOn(k, 'break') && !hasWordOn(k, 'fill') && !hasWordOn(k, ARTIFACT_WORD) && (generatedHasTwin || !k.classList.contains(GENERATED_CLASS)) && (markerHasTwin || !isMarker(k)));
     for (const copy of cloneEl.children) {
       if (!hasWordOn(copy, ARTIFACT_WORD)) continue;
       const at = twinKids.findIndex((k) => k.tagName === copy.tagName);
@@ -316,22 +329,6 @@ export function isNotDisplayed( element: Element) {
   return hasWordOn(element, 'away');
 }
 
-/** The custom property the host rewrites `position: running(name)` into, the name its value (Cicero's `gcpm-encoding.js`' `RUNNING_PROP`, restated for the reason the engine's words are; `test/data-beltype.test.ts` pins it). */
-export const RUNNING_PROPERTY = '--beltype-running';
-
-/**
- * Whether the engine copies this element of an original per page rather than flowing it: a `position: fixed` box or a running element, read off the computed style as Cicero's `word-space.js`' `isFixedBox` reads it.
- *
- * @remarks
- * Egildo's ruling of 2026-11-08: the engine's intake no longer lifts such a box out of the block it was written in, so the original holds it at any depth while the engine's word space never held it and no flow fragment does (`fragments.js`' `stripFixedBoxes`). Its words are printed on every page as chrome, from the per-page copies the adapter reads in the fixed slot and the margin cells, and are checked there; the pairing and the partition leave the subtree out of the original. An element that cannot be asked is no such box.
- */
-export function isCopiedPerPage(element: Element): boolean {
-  const win = element.ownerDocument?.defaultView;
-  if (!win || !element.isConnected) return false;
-  const style = win.getComputedStyle(element);
-  return style.position === 'fixed' || style.getPropertyValue(RUNNING_PROPERTY).trim() !== '';
-}
-
 /** Whether an element is a per-page clone of a `position: fixed` box (R9). */
 export function isFixedClone( element: Element) {
   return hasWordOn(element, 'fixed');
@@ -356,15 +353,14 @@ export function isFixedClone( element: Element) {
 export function pairContinuation(clone: Element, page: StripPage, pages: StripPage[], root?: CiceroRoot): { source: Element; sourcePage: number; } {
   const pos = posOf(clone);
   const sourceOf = root?.sourceOf ? ( el: Element) => (root as CiceroRoot).sourceOf?.(el) ?? null : null;
-  // A painted monolith's continuation is the engine's `shell` wrapper around the box (`fragments.js`' painted shell), and an engine mark is a copy of nothing — so the box inside it is the one asked.
-  const original = sourceOf ? sourceOf(clone) ?? (hasWordOn(clone, 'shell') && clone.children.length === 1 ? sourceOf(clone.children[0]) : null) : null;
+  const original = sourceOf ? askedSource(root!, clone) : null;
   let candidate: { source: Element; sourcePage: number; }|null = null;
   for (let i = page.index - 1; i >= 0 && !candidate; i--) {
     for (const node of pages[i].flow) {
       // A continuation or a fixed box's per-page copy can be nobody's source. A composed block's clone can (*M4 was three defects*, S43): in the composed mode every block on a page is a `fragment` clone and its original is unassigned, so skipping every fragment left a continuation with no source on any page.
       if (isContinuation(node) || isFixedClone(node)) continue;
       if (sourceOf) {
-        if (original && (sourceOf(node) ?? node) === original) candidate = { source: node, sourcePage: i };
+        if (original && (askedSource(root!, node) ?? node) === original) candidate = { source: node, sourcePage: i };
         continue;
       }
       if (pos !== null) {
@@ -414,11 +410,15 @@ export function verifyPartitions(pages: StripPage[], strip: CiceroRoot) {
       }
       continue;
     }
-    const all = joinedWords(whole);
+    // The boxes the engine shows in a slice, by their originals. Such a box is a block in its wrapper, so it ends a word wherever it is read.
+    const boxOf = (element: Element) => strip.sourceOf?.(element) ?? element;
+    const sliced = new Set(!strip.sourceOf ? [] : [source, ...clones].flatMap((fragment) => [fragment, ...fragment.querySelectorAll('[data-beltype~="shell"]')]).filter((e) => hasWordOn(e, 'shell') && e.children.length === 1).map((e) => boxOf(e.children[0]!)));
+    const bounded = (element: Element) => sliced.has(boxOf(element)) ? 'walk' as const : undefined;
+    const all = joinedWords(whole, bounded);
     if (!isFirstFragment(source)) {
       // The source is the original itself, shown whole with its tail under the engine's clip — a carried parallel flow, which Cicero has not yet made an interval. Its continuations are still tails, and that is still the property to check.
       for (const clone of clones) {
-        const tail = joinedWords(clone);
+        const tail = joinedWords(clone, bounded);
         if (!isSuffix(tail, all)) refuse(`has a continuation that is not a tail of it — ${tail.length} word(s) against ${all.length}, beginning ${JSON.stringify(tail[0] ?? '')}`);
       }
       continue;
@@ -431,26 +431,53 @@ export function verifyPartitions(pages: StripPage[], strip: CiceroRoot) {
      */
     // A painted slice is the whole box on every page, the page's clip showing a part of it (the shell, `fragments.js`; *the slice wrapper's clip*, S69), so its words are counted once: each fragment holds the block's words, and what a page shows of them is the placement's clip.
     if (clones.every((c) => hasWordOn(c, 'shell'))) {
-      for (const words of [source, ...clones].map(joinedWords)) {
+      for (const words of [source, ...clones].map((c) => joinedWords(c, bounded))) {
         if (words.length !== all.length || words.some((w, i) => w !== all[i])) refuse(`is a painted slice and a fragment of it holds ${words.length} word(s) where the block holds ${all.length}`);
       }
       continue;
     }
     const owed = new Map<any, any>();
     for (const w of all) owed.set(w, (owed.get(w) ?? 0) + 1);
-    const lists = [source, ...clones].map(joinedWords);
+    // A sliced box holds all its words in every slice, so they are counted where it is met first. Every later slice has to hold the same ones, and is then left out.
+    const counted = new Set<Element>();
+    const once = (element: Element) => {
+      const box = boxOf(element);
+      if (!sliced.has(box) || isNotDisplayed(element)) return undefined;
+      if (!counted.has(box)) { counted.add(box); return 'walk' as const; }
+      const has = joinedWords(element, bounded);
+      const holds = joinedWords(box, bounded);
+      for (let i = 0; i < Math.max(has.length, holds.length); i++) {
+        if (has[i] !== holds[i]) refuse(`holds a box cut by the page edge, and a later part of it has ${JSON.stringify(has[i] ?? '')} where the box has ${JSON.stringify(holds[i] ?? '')}`);
+      }
+      return 'skip' as const;
+    };
+    const lists = [source, ...clones].map((c) => joinedWords(c, once));
     for (const words of lists) for (const w of words) owed.set(w, (owed.get(w) ?? 0) - 1);
-    // A word divided at the cut is one word (*a word divided at the cut is one word*, S70). Since *a line inside a word is a break point* the engine may end a fragment inside a word, and since *the hyphen is written at the cut* the fragment's half then carries the hyphenation character the browser drew. The two halves, over-printed as words the block never held, are folded back into the one word the block owes — read with and without the head's last character, because the hyphen is ink the engine wrote and not the author's letter.
-    for (let i = 0; i + 1 < lists.length; i++) {
-      const a = lists[i], b = lists[i + 1];
-      if (!a.length || !b.length) continue;
-      const head = a[a.length - 1], tail = b[0];
-      if ((owed.get(head) ?? 0) >= 0 || (owed.get(tail) ?? 0) >= 0) continue;
-      const joined = [head + tail, head.slice(0, -1) + tail].find((w) => (owed.get(w) ?? 0) > 0);
-      if (!joined) continue;
-      owed.set(head, owed.get(head) + 1);
-      owed.set(tail, owed.get(tail) + 1);
-      owed.set(joined, owed.get(joined) - 1);
+    // A word divided at the cut is one word (*a word divided at the cut is one word*, S70). Since *a line inside a word is a break point* the engine may end a fragment inside a word, and since *the hyphen is written at the cut* the fragment's half then carries the hyphenation character the browser drew. The halves, over-printed as words the block never held, are folded back into the one word the block owes. A word can take more than two pages, so a fragment that holds one word only passes it on to the next, and a page with only a picture holds none.
+    const worded = lists.filter((words) => words.length);
+    const over = (word: string) => (owed.get(word) ?? 0) < 0;
+    for (let i = 0; i + 1 < worded.length; i++) {
+      const head = worded[i]!.at(-1)!;
+      if (!over(head)) continue;
+      const parts = [head];
+      let joins = new Set([head]);
+      for (let j = i + 1; j < worded.length && joins.size; j++) {
+        const tail = worded[j]![0]!;
+        if (!over(tail)) break;
+        parts.push(tail);
+        // Read with and without the last character of the part before, because the hyphen is ink the engine wrote and not the author's letter.
+        joins = new Set([...joins].flatMap((join) => [join + tail, join.slice(0, -1) + tail]));
+        const missing = [...owed].filter(([, n]) => n > 0).map(([w]) => w);
+        const joined = [...joins].find((join) => (owed.get(join) ?? 0) > 0);
+        if (joined) {
+          for (const part of parts) owed.set(part, owed.get(part) + 1);
+          owed.set(joined, owed.get(joined) - 1);
+          break;
+        }
+        // Dropped as soon as no missing word begins with it, or a word over many pages would double the tries at each one.
+        joins = new Set([...joins].filter((join) => missing.some((word) => word.startsWith(join.slice(0, -1)))));
+        if (worded[j]!.length > 1) break;
+      }
     }
     const twice = [...owed].filter(([, n]) => n < 0).map(([w]) => w);
     const nowhere = [...owed].filter(([, n]) => n > 0).map(([w]) => w);
@@ -466,7 +493,7 @@ export function verifyPartitions(pages: StripPage[], strip: CiceroRoot) {
  */
 function originalOf(source: Element, originals: Element[], root: CiceroRoot): Element|null {
   if (!isFragment(source)) return source;
-  if (root.sourceOf) return root.sourceOf(source);
+  if (root.sourceOf) return askedSource(root, source);
   const pos = posOf(source);
   if (pos !== null) return originals.find((el) => posOf(el) === pos) ?? null;
   const sameTag = originals.filter((el) => el.tagName === source.tagName);
@@ -474,7 +501,7 @@ function originalOf(source: Element, originals: Element[], root: CiceroRoot): El
 }
 
 /** The word space, as `packages/engine-cicero/src/fragments.js`'s own `joinedWords` defines it: maximal non-whitespace runs of the subtree's joined text, where a run crosses a text-node or inline-element seam and never a non-inline one (`word-space.js`'s `isInlineBox`: the computed `display` starts with `inline`, and an element that cannot be asked joins). Restated here rather than imported, because importing it would make the printer depend on an engine's interior — the property Caster exists to avoid. If the two ever drift, the verification above is what says so, loudly — and it did (*M4 was three defects*, S43): this used to be `textContent.split(/\s+/)`, which fuses KaTeX's absolutely-positioned MathML half onto the HTML half as one word, so a cut resuming at a formula paired its continuation against a token the source never had. */
-export function joinedWords(root: Element): string[] {
+export function joinedWords(root: Element, box?: (element: Element) => 'walk'|'skip'|undefined): string[] {
   const words: string[] = [];
   let open = false;
   const win = root.ownerDocument?.defaultView;
@@ -493,18 +520,21 @@ export function joinedWords(root: Element): string[] {
       } else if (child.nodeType === 1) {
         // A repeated group's copy is the table's header or footer drawn again, not words of the block: the block's own words are the ones its fragments hold once (*a table Paged.js cut across pages is one table in several fragments*, DESIGN.md S63; the artifact word).
         if (hasWordOn((child as Element), ARTIFACT_WORD)) continue;
-        // Generated text is the printer's reading of a pseudo-element, not a word of the block, and the second moment writes it where the page answers (S79): in a clone and not in its original.
-        if ((child as Element).classList.contains(GENERATED_CLASS)) continue;
+        // Generated text is the printer's reading of a pseudo-element, not a word of the block, and the second moment writes it where the page answers (S79): in a clone and not in its original. A marker is one too.
+        if ((child as Element).classList.contains(GENERATED_CLASS) || (child as Element).getAttribute(GENERATED_ATTRIBUTE) === 'marker') continue;
         // A fixed box or a running element is in the original and in no flow fragment, because the engine's word space never held it; its words are the per-page copies', checked where they are printed (`isCopiedPerPage`, 2026-11-08).
         if (isCopiedPerPage(child as Element)) continue;
-        const inline = joins((child as Element));
+        // A `<br>` ends a word. One the Compositor wrote inside a word (`break`) does not.
+        if ((child as Element).localName === 'br' && !hasWordOn((child as Element), 'break')) open = false;
+        const sliced = box?.(child as Element);
+        const inline = !sliced && joins((child as Element));
         if (!inline) open = false;
-        walk(child);
+        if (sliced !== 'skip') walk(child);
         if (!inline) open = false;
       }
     }
   };
-  walk(root);
+  if (box?.(root) !== 'skip') walk(root);
   return words;
 }
 
@@ -557,7 +587,7 @@ export type MarginText = { cell: HTMLElement, which: '::before'|'::after', text:
  * @param page - The `<beltype-page>` host.
  * @param index - The page's index, for the refusal.
  */
-function marginTextsOf(page: HTMLElement, index: number): MarginText[] {
+function marginTextsOf(page: HTMLElement, index: number, declared: DeclaredStyles): MarginText[] {
   const view = (page.ownerDocument.defaultView as Window);
   const shadow = page.shadowRoot;
   if (!shadow) return [];
@@ -568,7 +598,7 @@ function marginTextsOf(page: HTMLElement, index: number): MarginText[] {
     for (const which of (['::before', '::after'] as const)) {
       const content = view.getComputedStyle(cell, which).content;
       if (!content || content === 'none' || content === 'normal') continue;
-      const text = resolveGenerated(content, cell, scopes, `page ${index + 1} ${cell.dataset.box ?? ''} margin box`, which);
+      const text = resolveGenerated(content, cell, scopes, `page ${index + 1} ${cell.dataset.box ?? ''} margin box`, which, undefined, declared);
       if (text.trim() !== '') texts.push({ cell, which, text });
     }
   }
@@ -579,7 +609,7 @@ function marginTextsOf(page: HTMLElement, index: number): MarginText[] {
  * The margins, lifted into the one spelling the walk reads (*the margins are lifted into the light DOM*, S57).
  *
  * @remarks
- * Cicero delivers a margin box's content two ways. Since *the page carries its conditions* (`engine-cicero`, 2026-10-21) a folio, a literal and a named string are the cell's `::before` (and `::after`, where a running element splits the value), its `content` transliterated into the page's shadow sheet and spelled by the browser against the counters the page host resets and the string properties it sets — inside the page's shadow, which the walk never enters (*the folio is in the file under Paged.js, not under Cicero*, S53), and painted by no text node at all. An `element()` part is a clone of the author's running element, slotted into the cell through a forwarding slot, and it is light DOM already. The second spelling is the one everything downstream can read, so the first is brought to it, in two steps. The pseudo-element is made a text node of the cell, its `content` resolved by reification's own `resolveGenerated` against the computed `counter-reset` of the host (the page's own two) and of the cell (the author's counters at the page's start), every `var()` already substituted in the computed value, and the page's two pseudo-elements on every cell are suppressed by one rule in its shadow; then each text node in a cell becomes a `<span>` appended to the strip's light DOM and slotted back into the same place through the same two-slot chain the engine builds for a running element. The span inherits from the cell in the flattened tree, so it is laid out in the cell's own font at the cell's own position, and the page does not move. A counter in an author's own `@counter-style` is spelled in decimal here, `resolveGenerated`'s own limit.
+ * Cicero delivers a margin box's content two ways. Since *the page carries its conditions* (`engine-cicero`, 2026-10-21) a folio, a literal and a named string are the cell's `::before` (and `::after`, where a running element splits the value), its `content` transliterated into the page's shadow sheet and spelled by the browser against the counters the page host resets and the string properties it sets — inside the page's shadow, which the walk never enters (*the folio is in the file under Paged.js, not under Cicero*, S53), and painted by no text node at all. An `element()` part is a clone of the author's running element, slotted into the cell through a forwarding slot, and it is light DOM already. The second spelling is the one everything downstream can read, so the first is brought to it, in two steps. The pseudo-element is made a text node of the cell, its `content` resolved by reification's own `resolveGenerated` against the computed `counter-reset` of the host (the page's own two) and of the cell (the author's counters at the page's start), every `var()` already substituted in the computed value, and the page's two pseudo-elements on every cell are suppressed by one rule in its shadow; then each text node in a cell becomes a `<span>` appended to the strip's light DOM and slotted back into the same place through the same two-slot chain the engine builds for a running element. The span inherits from the cell in the flattened tree, so it is laid out in the cell's own font at the cell's own position, and the page does not move. A counter in an author's own `@counter-style` is refused by `resolveGenerated`, as anywhere.
  *
  * Every element that ends up in a cell is then stamped with the walk's artifact attribute, header or footer by R6's row rule. That keeps margin content out of the structure tree — a running head is pagination, not prose — and it is what the walk already knows how to ink: a stamped element's text is measured, and an `<img>` inside it is placed as the artifact's own XObject.
  *
@@ -822,16 +852,13 @@ function seatPageBox(box: HTMLElement, page: StripPage, strip: HTMLElement, marg
  * @remarks
  * Pure, and separated from the walk for exactly that: the compositing and the white rule are the part that can be wrong, and neither needs a browser to check.
  *
- * @param backgroundColor - A computed `rgb()` / `rgba()` — what `getComputedStyle` always answers with.
+ * @param backgroundColor - A computed colour, in any notation `getComputedStyle` answers with; a keyword or anything else is no ground.
  */
 export function groundOf(backgroundColor: string): [number,number,number]|null {
-  const match = /^rgba?\(([^)]+)\)$/.exec((backgroundColor ?? '').trim());
-  if (!match) return null;
-  // Both serialisations: Chromium answers `rgba(0, 0, 0, 0.5)` for a legacy declaration and `rgb(0 0 0 / 0.5)` for a modern one, so the separator is comma, slash or space alike.
-  const parts = match[1].trim().split(/[\s,/]+/).map((value) => Number.parseFloat(value));
-  const [r, g, b] = parts;
-  const alpha = parts.length > 3 && Number.isFinite(parts[3]) ? parts[3] : 1;
-  if (![r, g, b].every(Number.isFinite) || !(alpha > 0)) return null;
-  const over = ([r, g, b].map((c) => Math.round(c * alpha + 255 * (1 - alpha))) as [number, number, number]);
+  const text = (backgroundColor ?? '').trim();
+  if (!isCssColor(text)) return null;
+  const { rgb, alpha } = parseCssColor(text);
+  if (!(alpha > 0)) return null;
+  const over = (rgb.map((c) => Math.round(Math.round(c * 255) * alpha + 255 * (1 - alpha))) as [number, number, number]);
   return over[0] === 255 && over[1] === 255 && over[2] === 255 ? null : over;
 }

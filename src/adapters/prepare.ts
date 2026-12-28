@@ -24,7 +24,7 @@ import { loadImageFaces } from '../images/svgInline.ts';
 import { CasterError } from '../errors.ts';
 import { reify } from './reify.ts';
 
-export { MARKER_CLASS, GENERATED_CLASS, pairsOf, resolveGenerated, roman, alpha } from './reify.ts';
+export { MARKER_CLASS, GENERATED_CLASS, pairsOf, resolveGenerated } from './reify.ts';
 
 /** The attribute every element under `<body>` carries from the preparation on, naming its element in the source snapshot (*an interval is a marked-content sequence*, DESIGN.md S71). */
 export const SOURCE_ATTRIBUTE = 'data-pdf-source';

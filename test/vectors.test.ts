@@ -7,6 +7,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { inPage } from './inPage.ts';
 
 import {
   KAPPA,
@@ -552,6 +553,37 @@ test('parseCssColor and blendName, the two little readers every node goes throug
   assert.equal(blendName('multiply'), 'Multiply');
   assert.equal(blendName('color-burn'), 'ColorBurn');
   assert.equal(blendName('hard-light'), 'HardLight');
+});
+
+/** A colour in whole 255ths, which a comparison can be read in. */
+const in255 = ({ rgb, alpha }: { rgb: number[]; alpha: number }) => [...rgb.map((c) => Math.round(c * 255)), alpha];
+
+test('every colour notation the browser computes is read as sRGB, and the probe is gone', async () => {
+  const colours = ['oklch(0.6 0.2 30 / 0.5)', 'lab(50 40 20)', 'color(srgb 1 0 0 / 0.5)', 'color(display-p3 1 0 0)', 'rgba(0, 0, 0, 0.5)'];
+  const { read, refused, left } = await inPage<{ read: { rgb: number[]; alpha: number }[]; refused: string; left: number }>('vectors/vector', `(() => {
+    const before = document.querySelectorAll('*').length;
+    const read = ${JSON.stringify(colours)}.map((c) => m.parseCssColor(c));
+    let refused = '';
+    try { m.parseCssColor('rebeccapurple'); } catch (error) { refused = error.message; }
+    return { read, refused, left: document.querySelectorAll('*').length - before };
+  })()`);
+  assert.deepEqual(read.map(in255), [[222, 62, 45, 0.5], [185, 88, 87, 1], [255, 0, 0, 0.5], [255, 0, 0, 1], [0, 0, 0, 0.5]]);
+  assert.match(refused, /cannot parse colour/);
+  assert.equal(left, 0);
+});
+
+test('a shadow and a radial gradient keep a colour written outside rgb()', async () => {
+  const { shadow, stops, two } = await inPage<{ shadow: { rgb: number[]; alpha: number }; stops: number; two: number }>('vectors/cssBoxes', `import('/src/vectors/vector.js').then(({ parseCssColor }) => {
+    const radial = (args) => m.cssGradient('radial-gradient(' + args + ')', { x: 0, y: 0, w: 100, h: 100 }, [1, 0, 0, 1, 0, 0]).shading.stops.length;
+    return {
+      shadow: parseCssColor(m.parseBoxShadow('oklch(0.6 0.2 30) 10px 10px 0px').color),
+      stops: radial('oklch(0.6 0.2 30), rgb(255, 0, 0), rgb(0, 0, 255)'),
+      two: radial('oklch(0.6 0.2 30), rgb(0, 0, 255)'),
+    };
+  })`);
+  assert.deepEqual(in255(shadow), [222, 62, 45, 1]);
+  assert.equal(stops, 3);
+  assert.equal(two, 2);
 });
 
 test('bboxOf is the union of every child, a stroke’s width and a form’s placement included', () => {

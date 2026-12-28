@@ -23,9 +23,11 @@ import { PX_TO_PT } from '../coordinates/units.ts';
 import { pageGeometryFor } from '../coordinates/pageGeometry.ts';
 import { clampRadii, cssShapePath, lengthPercentage, pathBounds, roundedRectPath, shapeTokens, transformPath } from './pathData.ts';
 import { domPathOf } from '../measure/textMeasure.ts';
+import { above } from '../measure/conservation.ts';
 import { CasterError } from '../errors.ts';
-import { IDENTITY, blendName, emptyNodeCommon, pageOfElement, placeBox, parseCssColor } from './vector.ts';
+import { IDENTITY, blendName, emptyNodeCommon, pageOfElement, placeBox, isCssColor, parseCssColor } from './vector.ts';
 
+import type { Fade } from '../walk/fade.ts';
 import type { StyledBorderRecord } from './borderStyles.ts';
 import type { Cmyk } from '../colour/colorHints.ts';
 import type { ChainContext } from '../coordinates/ctm.ts';
@@ -553,7 +555,7 @@ export function cssGradient(value: string, box: Box, toPage: Matrix, colorOf: St
   // radial
   const head = args[0] ?? '';
   const looksLikeStop =
-    parseCssColor.length >= 0 && /^(rgb|rgba|hsl|hsla|#|[a-z]+\s*$)/i.test(head) && !/\b(circle|ellipse|at|closest|farthest)\b/i.test(head);
+    (isCssColor(splitTopLevel(head, ' ')[0]) || /^[a-z]+\s*$/i.test(head)) && !/\b(circle|ellipse|at|closest|farthest)\b/i.test(head);
   const stopArgs = looksLikeStop ? args : args.slice(1);
   const headTokens = looksLikeStop ? [] : head.split(/\s+/).filter((t) => t !== '' && !/^at$/i.test(t));
   const shape = headTokens.some((t) => /^circle$/i.test(t)) ? 'circle' : 'ellipse';
@@ -862,11 +864,12 @@ export function collectCssBoxes(options: CssBoxOptions): CssBoxResult {
 
       if (children.length === 0) return;
 
-      const opacity = Number.parseFloat(style.opacity);
       const blend = blendName(style.mixBlendMode);
+      // The element's `opacity` is the `fade` pair's around everything it paints (`walk/fade.ts`). Only a box with a blend mode of its own keeps it here, faded and blended as one group.
+      const opacity = blend === 'Normal' ? 1 : Number.parseFloat(style.opacity);
       const bbox = bboxOf(children);
       const node: VectorNode =
-        children.length === 1 && opacity >= 1 && blend === 'Normal'
+        children.length === 1 && blend === 'Normal'
           ? { ...children[0], clips: [...clips, ...children[0].clips], ...(chainCm ? { cm: chainCm } : {}) }
           : {
               ...emptyNodeCommon(domPath, 'box'),
@@ -876,12 +879,8 @@ export function collectCssBoxes(options: CssBoxOptions): CssBoxResult {
               bboxPt: bbox,
               opacity: Number.isFinite(opacity) ? opacity : 1,
               blend,
-              // Whenever the group is not fully opaque, and not only when it has more than one child. A `/ca` on a single child sets the non-stroking alpha alone, so `opacity: .5` on a box with an outline drew the outline opaque; and it replaces the child's own alpha rather than multiplying it, so `rgba(0,0,0,.5)` under `opacity: .5` painted at a half instead of a quarter. A transparency group composites once, which is what the property means.
-              forceForm: (Number.isFinite(opacity) && opacity < 1) || blend !== 'Normal',
-              formReason:
-                blend !== 'Normal'
-                  ? `mix-blend-mode: ${style.mixBlendMode} makes the box a transparency group`
-                  : `opacity ${style.opacity} over ${children.length} painting children`,
+              forceForm: blend !== 'Normal',
+              formReason: blend !== 'Normal' ? `mix-blend-mode: ${style.mixBlendMode} makes the box a transparency group` : '',
               ...(chainCm ? { cm: chainCm } : {}),
             };
 
@@ -955,8 +954,8 @@ const ZERO_RADII: Radii = [[0, 0], [0, 0], [0, 0], [0, 0]];
 /** How far past the page an axis that does not clip reaches, in px: an unbounded edge PDF can hold, ten thousand pixels beyond any box a page has. */
 const UNBOUNDED_PX = 10000;
 
-/** Whether an `overflow-x` or `overflow-y` value clips the box's content, which `hidden` and `clip` both do (CSS Overflow 3 §3). */
-const clipsOverflow = (value: string): boolean => value === 'hidden' || value === 'clip';
+/** Whether an `overflow-x` or `overflow-y` value clips the box's content, which every value but `visible` does (CSS Overflow 3 §3): paper does not scroll, so a scroll box shows what it shows before anybody scrolls it. */
+const clipsOverflow = (value: string): boolean => value !== 'visible';
 
 /**
  * The rectangle a CSS 2 `clip: rect()` cuts the element and its descendants to, in the border box's own space, or `null` when nothing is cut.
@@ -987,18 +986,38 @@ export function textClips(parent: Element, container: HTMLElement, containerRect
 }
 
 /**
+ * The clips the boxes around a picture or a drawing impose on it, by {@link ancestorClips}, the function a line's clips come from.
+ *
+ * @remarks
+ * A square `overflow` clip the picture stands inside, within 0.01 px, is left out, so such a picture keeps its bytes; a rounded one is kept, since its corners may cut. A slice wrapper's is left out too: the page's cut is the one that answers for it (`cutOf`, `measure/textMeasure.ts`).
+ */
+export function pictureClips(picture: Element, container: HTMLElement, containerRect: DOMRect, page: number, chains: ChainContext, chainCm: Matrix|null): ClipSpec[] {
+  return ancestorClips(picture, container, containerRect, page, domPathOf(picture, container), chains, chainCm, false, placeBox(picture.getBoundingClientRect(), containerRect, page).box);
+}
+
+/**
  * Every clip an ancestor imposes on the element, outermost first.
  *
  * @remarks
- * `overflow: hidden` and `overflow: clip` clip to the padding box, rounded when the ancestor has radii, which is the rule CSS Overflow 3 states and is what makes a child inside a rounded card stop at the curve rather than at the corner. An absolutely positioned ancestor's `clip: rect()` clips too, which is how a visually hidden heading stays hidden.
+ * An `overflow` other than `visible` binds only what the box is a containing block of. It clips to the padding box, rounded when the ancestor has radii, which is the rule CSS Overflow 3 states and is what makes a child inside a rounded card stop at the curve rather than at the corner. An absolutely positioned ancestor's `clip: rect()` clips too, which is how a visually hidden heading stays hidden.
  */
-function ancestorClips(element: Element, container: HTMLElement, containerRect: DOMRect, page: number, domPath: string, chains: ChainContext, chainCm: Matrix|null, inclusive = false): ClipSpec[] {
+function ancestorClips(element: Element, container: HTMLElement, containerRect: DOMRect, page: number, domPath: string, chains: ChainContext, chainCm: Matrix|null, inclusive = false, stands?: Box): ClipSpec[] {
   const clips: ClipSpec[] = [];
   const intoElementSpace = chainCm ? invert(chainCm) : IDENTITY;
+  let bound: Set<Element> | undefined;
+  /** Whether the node's `overflow` binds the element. A transformed box is a containing block, which the neutralised tree no longer shows. */
+  const binds = (node: Element): boolean => {
+    if (!bound) {
+      bound = new Set();
+      for (let up = inclusive ? element : above(element); up; up = above(up)) bound.add(up);
+    }
+    return bound.has(node) || chains.transformOf(node) !== 'none';
+  };
   for (let node: HTMLElement|null = inclusive ? element as HTMLElement : element.parentElement; node && node !== container.parentElement; node = node.parentElement) {
     const style = getComputedStyle(node);
     // This loop runs for every line and every box, up through every ancestor, and almost no ancestor clips, so one that clips nothing is left before its box, chain, radii and widths are worked out. Measured 2026-11-07 on the bolletta: about 20 ms of a 61-day bill's print (codeberg.org/BelType/cli issue 2).
     if (style.clipPath === 'none' && !clipsOverflow(style.overflowX) && !clipsOverflow(style.overflowY) && style.clip === 'auto') continue;
+    if (stands && node.matches('[data-beltype~="shell"]')) continue;
     const rect = node.getBoundingClientRect();
     const placement = placeBox(rect, containerRect, page);
     const box: Box = placement.box;
@@ -1026,7 +1045,7 @@ function ancestorClips(element: Element, container: HTMLElement, containerRect: 
     // `overflow` does not apply to a non-replaced inline box, whatever its computed value says.
     const clipX = clipsOverflow(style.overflowX);
     const clipY = clipsOverflow(style.overflowY);
-    if ((clipX || clipY) && style.display !== 'inline') {
+    if ((clipX || clipY) && style.display !== 'inline' && binds(node)) {
       const inner = insetBox(box, radii, widths[0], widths[1], widths[2], widths[3]);
       // `hidden` on one axis computes the other to `auto`, so both clip; `clip` leaves a `visible` axis visible, and that axis is unbounded (CSS Overflow 3 §3). A one-axis clip is a rectangle.
       let edge = clipX && clipY ? inner : { box: { ...inner.box }, radii: ZERO_RADII };
@@ -1039,7 +1058,9 @@ function ancestorClips(element: Element, container: HTMLElement, containerRect: 
         const m = px(margin);
         edge = { box: { x: edge.box.x - m, y: edge.box.y - m, w: edge.box.w + 2 * m, h: edge.box.h + 2 * m }, radii: edge.radii.map(([rx, ry]) => (rx > 0 || ry > 0 ? [rx + m, ry + m] : [0, 0])) as Radii };
       }
-      clips.unshift({
+      const holds = stands && !ancestorCm && !chainCm && edge.radii.every(([rx, ry]) => rx <= 0 || ry <= 0)
+        && stands.x >= edge.box.x - 0.01 && stands.y >= edge.box.y - 0.01 && stands.x + stands.w <= edge.box.x + edge.box.w + 0.01 && stands.y + stands.h <= edge.box.y + edge.box.h + 0.01;
+      if (!holds) clips.unshift({
         path: transformPath(roundedRectPath(edge.box, edge.radii), toPage),
         evenOdd: false,
         reason: `overflow: ${style.overflowX} ${style.overflowY} on ${domPathOf(node, container)}`,
@@ -1168,9 +1189,9 @@ function elementRaster(element: Element, style: CSSStyleDeclaration, border: Box
 export function parseBoxShadow(value: string): { color: string; dx: number; dy: number; blur: number; spread: number; inset: boolean; }|null {
   if (value === 'none') return null;
   const layer = splitTopLevel(value)[0];
-  const colourMatch = /(rgba?\([^)]*\)|#[0-9a-f]{3,8})/i.exec(layer);
-  const color = colourMatch ? colourMatch[1] : 'rgba(0, 0, 0, 0.4)';
-  const rest = layer.replace(colourMatch?.[1] ?? '', '');
+  const written = splitTopLevel(layer, ' ').find(isCssColor);
+  const color = written ?? 'rgba(0, 0, 0, 0.4)';
+  const rest = layer.replace(written ?? '', '');
   const inset = /(^|\s)inset(\s|$)/i.test(rest);
   const lengths = rest.match(/-?[\d.]+px/g)?.map(px) ?? [];
   if (lengths.length < 2) return null;
@@ -1334,9 +1355,10 @@ export function textDecorationVectors(lines: readonly { page: number; baselinePx
         out.requests.push({
           owner: artifactPath,
           element: (run.element as Element),
+          ...(run.fade ? { fade: run.fade } : {}),
           domPath,
           // Half a step after the text it decorates, so the line goes on top.
-          paintIndex: paintIndexOfParagraph(line.paragraph) + 0.5,
+          paintIndex: (run.paintIndex ?? paintIndexOfParagraph(line.paragraph)) + 0.5,
           page: line.page,
           node: {
             ...emptyNodeCommon(domPath, `decoration:${kind}`),
@@ -1381,5 +1403,7 @@ export type TextRunForDecoration = {
   /** Absent only for a run whose caller never asked for decorations. */
   element?: Element;
   decoration?: TextDecoration;
+  fade?: Fade;
+  paintIndex?: number;
   segments: readonly { xPx: number, rightPx: number }[];
 };

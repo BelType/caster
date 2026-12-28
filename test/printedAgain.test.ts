@@ -18,6 +18,7 @@ import { ciceroEngine } from '@beltype/cicero/engine';
 import { launchBrowser } from './launch.ts';
 import { contentType } from '@beltype/common/mime';
 import { WRITER } from './writer.ts';
+import { inTab } from './cut.ts';
 
 const PACKAGE = path.dirname(fileURLToPath(new URL('../package.json', import.meta.url)));
 const COMMON = path.dirname(fileURLToPath(import.meta.resolve('@beltype/common/errors')));
@@ -91,4 +92,27 @@ test('the same pages printed twice are the same file, and stand between the prin
     await browser.close();
     server.close();
   }
+});
+
+test('a second print does not remember the first one’s fonts: the same family name with another file prints as a fresh page does', async () => {
+  const face = (file: string) => `@font-face { font-family: F; src: url("/fixtures/specimen/fonts/${file}"); }`;
+  const css = 'html { font: 30px/1.5 F; } @page { size: A5; margin: 20mm; }';
+  /** Cut and print with the first file, then, on the same pages, once more with each of the others. */
+  const print = async (files: string[]) => (await inTab(`${ciceroEngine.headHtml('/')}<style id="face">${face(files[0])}</style><style>${css}</style>`, '<p>Hxg words stand here</p>', (tab) => tab.evaluate(async ({ faces, writer }) => {
+    const caster = await import('/_beltype/caster/src/index.js' as string);
+    let base64 = '';
+    for (const [i, face] of faces.entries()) {
+      if (i > 0) document.getElementById('face')!.textContent = face;
+      await document.fonts.ready;
+      await caster.prepare(document).ready;
+      if (i === 0) await (window as unknown as { __beltypeCicero: { run: (flags: object) => Promise<unknown> } }).__beltypeCicero.run({});
+      await document.fonts.ready;
+      const { bytes } = await caster.print({ document, created: '2026-12-27T00:00:00.000Z' }, { writer });
+      base64 = (bytes as Uint8Array & { toBase64(): string }).toBase64();
+    }
+    return { base64 };
+  }, { faces: files.map(face), writer: WRITER }))).bytes!;
+  const fresh = await print(['JetBrainsMono-Regular.ttf']);
+  const again = await print(['CrimsonText-Regular.ttf', 'JetBrainsMono-Regular.ttf']);
+  assert.ok(again.equals(fresh), 'the second print is the fresh one, byte for byte');
 });

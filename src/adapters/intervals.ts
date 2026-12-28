@@ -11,8 +11,8 @@
  */
 
 import { ARTIFACT_ATTRIBUTE } from '../walk/structure.ts';
-import { inClip, renderedTextNodes } from '../measure/conservation.ts';
-import { GENERATED_CLASS, MARKER_CLASS } from './reify.ts';
+import { renderedTextNodes } from '../measure/conservation.ts';
+import { GENERATED_CLASS, isMarker } from './reify.ts';
 
 /** The engine's `artifact` word as a selector, for a copy that is furniture (*the margins are lifted into the light DOM*, DESIGN.md S57 and *a running element's original is the element the engine hid*, S60; the artifact word). The word has one meaning, PDF's artifact, so a fixed box's copy after the first page is read like every other (S82, *an artifact is never read*). */
 const ARTIFACT_WORD_SELECTOR = '[data-beltype~="artifact"]';
@@ -45,6 +45,8 @@ export type DerivationNote = {
  *
  * A piece with no answer is not dropped: it becomes a sourceless content interval carrying its own text, so nothing presented is missing from the record, and the conservation of words still asks the DOM about it.
  *
+ * A source none of whose text any page shows, though some of it stands below a page's foot, gets an empty interval, so that the tiling asks for it.
+ *
  * @param options - `origin` defaults to a host's strip, where the carrier is its own source.
  * @returns In page order, then document order within a page.
  */
@@ -59,7 +61,8 @@ export function deriveIntervals(strip: PageStrip, { origin = (_, parent) => ({ s
   const order: (Interval|Piece)[] = [];
   const located: Map<Piece,Interval|null> = new Map<any, any>();
 
-  for (const { node, parent, page, clip, rects } of renderedTextNodes(strip)) {
+  const cut: { node: Text; parent: Element; page: number }[] = [];
+  for (const { node, parent, page, clip, rects, presented } of renderedTextNodes(strip, undefined, (node, parent, page) => cut.push({ node, parent, page }))) {
     const clipEl = strip.pages[page].element;
     if (strip.inMargin?.(parent) || parent.closest(`[${ARTIFACT_ATTRIBUTE}]`) || parent.closest(ARTIFACT_WORD_SELECTOR)) {
       note?.({ what: 'margin', label: 'margin content', parent, node });
@@ -67,14 +70,14 @@ export function deriveIntervals(strip: PageStrip, { origin = (_, parent) => ({ s
       continue;
     }
     let raw = node.data;
-    if (clip && rects.some((r) => r.width > 0 && r.height > 0 && !inClip(clip, r))) {
+    if (clip && rects.some((r) => r.width > 0 && r.height > 0 && !presented(r))) {
       note?.({ what: 'clipped', label: 'cut by the page clip', parent, node });
       let lo = -1;
       let hi = -1;
       for (let i = 0; i < node.data.length; i++) {
         range.setStart(node, i);
         range.setEnd(node, i + 1);
-        if ([...range.getClientRects()].some((r) => r.width > 0 && r.height > 0 && inClip(clip, r))) { if (lo < 0) lo = i; hi = i + 1; }
+        if ([...range.getClientRects()].some((r) => r.width > 0 && r.height > 0 && presented(r))) { if (lo < 0) lo = i; hi = i + 1; }
       }
       raw = lo < 0 ? '' : node.data.slice(lo, hi);
     }
@@ -141,6 +144,14 @@ export function deriveIntervals(strip: PageStrip, { origin = (_, parent) => ({ s
     }
   }
 
+  const asked = new Set<Element>();
+  for (const { node, parent, page } of cut) {
+    const from = origin(node, parent);
+    if (!('source' in from) || bySource.has(from.source) || asked.has(from.source)) continue;
+    asked.add(from.source);
+    order.push({ ...sourceless(page, parent, 'content', '', strip.pages[page].element), source: from.source });
+  }
+
   for (const entry of order) {
     const interval = located.has((entry as Piece)) ? located.get((entry as Piece)) : (entry as Interval);
     if (interval) intervals.push(interval);
@@ -159,7 +170,7 @@ function sourceless(page: number, carrier: Element, kind: 'content'|'artifact', 
  * ponytail: `reify.js` marks a `::before` and a `::after` with one class, so the two are told apart by position — `::after` is appended last. A `::before` on an element with no other content reads as `::after`; a reification that kept the pseudo's name on the span is the upgrade.
  */
 function pseudoOf(source: Element): Interval['pseudo'] {
-  if (source.classList.contains(MARKER_CLASS)) return 'marker';
+  if (isMarker(source)) return 'marker';
   if (!source.classList.contains(GENERATED_CLASS)) return null;
   return source.nextSibling ? 'before' : 'after';
 }

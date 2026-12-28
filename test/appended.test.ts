@@ -8,7 +8,6 @@ import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
-import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -28,6 +27,7 @@ import type { PDFRawStream } from 'pdf-lib';
 import type { DisplayList, StructElement } from '../src/displayList.ts';
 import type { AsideObject, LoadedAppended } from '../src/images/appended.ts';
 import type { Gateway } from '../src/host/gateway.ts';
+import { validator } from './validators.ts';
 
 const LISTS = path.join(path.dirname(fileURLToPath(new URL('../package.json', import.meta.url))), 'fixtures', 'lists');
 const committed: { name: string; list: { blobs: string[] } }[] = JSON.parse(fs.readFileSync(path.join(LISTS, 'corpus.json'), 'utf8')).documents;
@@ -182,6 +182,26 @@ test('two appended documents may not share a field name, and a value drawn in a 
   assert.match(loaded.warnings.join('\n'), /draws its fields' values in ABCDEF\+LiberationSans, a subset/);
 });
 
+test('two sources with a parent of one full name and different end fields are refused, and the count of fields stays the end fields\'', async () => {
+  // Every top field under a new parent "form1"; `rename` gives the second source its own names below it.
+  const under = (rename: (name: string) => string) => variant((doc) => {
+    const acro = doc.getForm().acroForm.dict;
+    const fields = acro.lookup(PDFName.of('Fields'), PDFArray);
+    const parent = doc.context.obj({ T: PDFString.of('form1'), Kids: fields.asArray() });
+    const ref = doc.context.register(parent);
+    for (const kid of fields.asArray()) {
+      const dict = doc.context.lookup(kid, PDFDict);
+      dict.set(PDFName.of('T'), PDFString.of(rename(dict.lookup(PDFName.of('T'), PDFString, PDFHexString).decodeText())));
+      dict.set(PDFName.of('Parent'), ref);
+    }
+    acro.set(PDFName.of('Fields'), doc.context.obj([ref]));
+  });
+  const [first, second] = [await under((name) => name), await under((name) => `b${name}`)];
+  const gateway = { getBytes: async (url: string) => ({ bytes: url.endsWith('form-0.pdf') ? first : second, mimeType: 'application/pdf' }) } as unknown as Gateway;
+  assert.equal((await loadAppended([object(0)], gateway, true))[0].fields.length, 4);
+  await assert.rejects(loadAppended([object(0), object(1)], gateway, true), (error: unknown) => error instanceof CasterError && /^caster: the appended document at div\[0\]\/object\[1\] \(https:\/\/example\.test\/form-1\.pdf\) has a field named "form1", and so has the appended document at div\[0\]\/object\[0\]; a field's name is its value's key, so two cannot share one in one file$/.test(error.message));
+});
+
 test('the source\'s RoleMap and IDTree may not clash with the document\'s tree', () => {
   const source = { domPath: 'div[0]/object[0]', roleMap: { Modulo: 'Div' }, ids: ['th-1'] } as unknown as LoadedAppended;
   const elements = [{ type: 'Document', path: 'Document', children: [] }, { type: 'TH', path: 'Document/TH[0]', id: 'th-1', children: [] }] as StructElement[];
@@ -214,7 +234,7 @@ export async function emitStructure(list, ...rest) { globalThis.__list = list; r
 const OBJECT = (style = '') => `<object type="application/pdf" data="/form.pdf" data-print="append"${style ? ` style="${style}"` : ''}><img alt="Modulo di prova"></object>`;
 
 /** Each page's HTML, as one host strip's pages, printed or set aside in the page. */
-async function inPage(pages: string[], run: 'print' | 'setAside', { standard = 'ua-2', rootLabel = '', parked = '', form = FORM as Uint8Array, writer = 'pdf-lib' } = {}): Promise<{ error?: string; element?: string; list?: any; same?: boolean; aside?: string[]; kept?: number; warnings?: string[]; bytes?: Uint8Array; appended?: any[] }> {
+async function inPage(pages: string[], run: 'print' | 'setAside', { standard = 'ua-2', rootLabel = '', parked = '', form = FORM as Uint8Array, writer = 'pdf-lib' } = {}): Promise<{ error?: string; element?: string; list?: any; same?: boolean; aside?: string[]; kept?: number; warnings?: string[]; bytes?: Uint8Array; appended?: any[]; counted?: number }> {
   const html = `<!doctype html><html lang="it"><head><meta charset="utf-8"><title>Relazione con modulo</title>
 <script type="importmap">${JSON.stringify({ imports: { ...Object.fromEntries(['errors', 'data-beltype', 'flags', 'mime'].map((m) => [`@beltype/common/${m}`, `/common/${m}.js`])), '/src/emit/structureEmit.js': '/capture-emit.js' } })}</script>
 <style>@font-face { font-family: "Crimson Pro"; src: url("/fonts/CrimsonPro-Variable.ttf"); font-weight: 200 900; }
@@ -264,7 +284,7 @@ ${rootLabel ? `:root { --pdf-page-label: ${rootLabel}; }` : ''}</style></head>
         const out = await caster.print({ document, created: '2026-12-16T10:20:30.456Z', strip: host }, { standard, writer });
         let latin1 = '';
         for (const byte of out.bytes as Uint8Array) latin1 += String.fromCharCode(byte);
-        return { warnings: out.report.warnings, appended: out.report.appended, base64: btoa(latin1) };
+        return { warnings: out.report.warnings, appended: out.report.appended, counted: out.report.timing.pages, base64: btoa(latin1) };
       } catch (e: any) {
         const list = (globalThis as any).__list;
         return { error: String(e.message), element: e.element, ...(list ? { list: JSON.parse(JSON.stringify({ ...list, resources: { ...list.resources, blobs: Object.keys(list.resources.blobs) } })) } : {}) };
@@ -338,8 +358,8 @@ async function values(bytes: Uint8Array): Promise<Record<string, string>> {
 function verdicts(bytes: Uint8Array, flavour: 'ua1' | 'ua2'): { qpdf: string | null; failed: string[] | null } {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'caster-appended-')), 'appended.pdf');
   fs.writeFileSync(file, bytes);
-  const qpdf = spawnSync('qpdf', ['--check', file], { encoding: 'utf8' });
-  const vera = spawnSync('verapdf', ['--flavour', flavour, '--format', 'json', file], { encoding: 'utf8', maxBuffer: 1 << 28 });
+  const qpdf = validator('qpdf', ['--check', file]);
+  const vera = validator('verapdf', ['--flavour', flavour, '--format', 'json', file]);
   return {
     qpdf: qpdf.error ? null : `${qpdf.status} ${qpdf.stderr.trim()}`.trim(),
     failed: vera.error || !vera.stdout ? null : JSON.parse(vera.stdout).report.jobs.flatMap((job: any) => job.validationResult.flatMap((result: any) => result.details.ruleSummaries.map((rule: any) => `${rule.clause} t${rule.testNumber} (${rule.failedChecks})`)))
@@ -352,7 +372,7 @@ function verdicts(bytes: Uint8Array, flavour: 'ua1' | 'ua2'): { qpdf: string | n
 function signedBy(bytes: Uint8Array, fields: string[]): { signed: Uint8Array; summary: string; ok: boolean } | null {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'caster-signed-'));
   const at = (name: string) => path.join(dir, name);
-  const cert = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', at('key.pem'), '-out', at('cert.pem'), '-days', '2', '-subj', '/CN=Caster test signer', '-addext', 'keyUsage=critical,digitalSignature,nonRepudiation'], { encoding: 'utf8' });
+  const cert = validator('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', at('key.pem'), '-out', at('cert.pem'), '-days', '2', '-subj', '/CN=Caster test signer', '-addext', 'keyUsage=critical,digitalSignature,nonRepudiation']);
   if (cert.error) return null;
   assert.equal(cert.status, 0, cert.stderr);
   fs.writeFileSync(at('0.pdf'), bytes);
@@ -360,12 +380,12 @@ function signedBy(bytes: Uint8Array, fields: string[]): { signed: Uint8Array; su
   const font = path.join(FIXTURES, 'roads', 'fonts', 'SourceSansPro-Regular.otf');
   fs.writeFileSync(at('pyhanko.yml'), `stamp-styles:\n  caster:\n    type: text\n    stamp-text: "Firmato da %(signer)s\\n%(ts)s"\n    text-box-style:\n      font: ${JSON.stringify(font)}\n`);
   for (const [n, field] of fields.entries()) {
-    const sign = spawnSync('pyhanko', ['--config', at('pyhanko.yml'), 'sign', 'addsig', '--style-name', 'caster', '--field', field, '--existing-only', '--use-pades', 'pemder', '--key', at('key.pem'), '--cert', at('cert.pem'), '--no-pass', at(`${n}.pdf`), at(`${n + 1}.pdf`)], { encoding: 'utf8' });
+    const sign = validator('pyhanko', ['--config', at('pyhanko.yml'), 'sign', 'addsig', '--style-name', 'caster', '--field', field, '--existing-only', '--use-pades', 'pemder', '--key', at('key.pem'), '--cert', at('cert.pem'), '--no-pass', at(`${n}.pdf`), at(`${n + 1}.pdf`)]);
     if (sign.error) return null;
     assert.equal(sign.status, 0, `pyHanko signs ${field}: ${sign.stderr}`);
   }
   const signed = new Uint8Array(fs.readFileSync(at(`${fields.length}.pdf`)));
-  const check = spawnSync('pyhanko', ['sign', 'validate', '--trust', at('cert.pem'), '--no-revocation-check', '--pretty-print', at(`${fields.length}.pdf`)], { encoding: 'utf8' });
+  const check = validator('pyhanko', ['sign', 'validate', '--trust', at('cert.pem'), '--no-revocation-check', '--pretty-print', at(`${fields.length}.pdf`)]);
   return { signed, summary: check.stdout, ok: check.status === 0 };
 }
 
@@ -380,6 +400,7 @@ async function grafted(t: { diagnostic: (message: string) => void }, form: Uint8
   const doc = await PDFDocument.load(bytes, { updateMetadata: false });
   const source = await PDFDocument.load(form, { updateMetadata: false });
   assert.equal(doc.getPageCount(), 2 + source.getPageCount());
+  assert.equal(seen.counted, doc.getPageCount(), 'the report counts the pages of the file, appended ones included');
   assert.deepEqual(await values(bytes), { ...await values(form), ...Object.fromEntries(unsigned.map((name) => [name, ''])) }, 'every field, with the value the source has (SC-002), a signed one unsigned');
   const checked = verdicts(bytes, standard === 'ua-1' ? 'ua1' : 'ua2');
   if (checked.qpdf === null) t.diagnostic('qpdf is not on the path');
@@ -451,6 +472,17 @@ test('the PDF 1.7 road under ua-1: the form grafted under a Part, each field giv
   const { checked } = await grafted(t, FORM, 'ua-1');
   if (checked.qpdf !== null) assert.equal(checked.qpdf, '0', 'qpdf --check');
   if (checked.failed !== null) assert.deepEqual(checked.failed, [], 'veraPDF ua1, which failed 7.18.1-3 on the three fields with a /Contents and no /TU');
+});
+
+test('a form whose tree holds a /Ref and an associated file keeps both, and qpdf and veraPDF ua2 pass', async (t) => {
+  const { doc, checked } = await grafted(t, new Uint8Array(fs.readFileSync(path.join(FIXTURES, 'appended', 'refs.pdf'))));
+  if (checked.qpdf !== null) assert.equal(checked.qpdf, '0', 'qpdf --check');
+  if (checked.failed !== null) assert.deepEqual(checked.failed, [], 'veraPDF ua2');
+  const elements = doc.context.enumerateIndirectObjects().map(([, object]) => object).filter((object): object is PDFDict => object instanceof PDFDict && object.has(PDFName.of('S')));
+  const paragraph = elements.find((element) => String(element.get(PDFName.of('S'))) === '/P' && element.has(PDFName.of('Ref')))!;
+  const heading = paragraph.lookup(PDFName.of('Ref'), PDFArray).lookup(0, PDFDict);
+  assert.equal(String(heading.get(PDFName.of('S'))), '/H1');
+  assert.equal(heading.lookup(PDFName.of('AF'), PDFArray).lookup(0, PDFDict).lookup(PDFName.of('Desc'), PDFString, PDFHexString).decodeText(), 'The heading as MathML');
 });
 
 test('the F24, under CASTER_F24: its 279 fields with their values, qpdf and veraPDF ua2', { skip: process.env.CASTER_F24 ? false : 'CASTER_F24 names no filled F24' }, async (t) => {

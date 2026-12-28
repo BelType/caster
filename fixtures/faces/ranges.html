@@ -1,0 +1,9 @@
+<!-- Spec 003, requirement 10: one family split by unicode-range, capitals and digits (and the space) in one face, small letters in another, on lines of HTML and of SVG. `test/fonts.test.ts` prints it. -->
+<style>
+@font-face { font-family: R; src: url(/fixtures/specimen/fonts/CrimsonText-Regular.ttf); unicode-range: U+20, U+30-39, U+41-5A; }
+@font-face { font-family: R; src: url(/fixtures/specimen/fonts/JetBrainsMono-Regular.ttf); unicode-range: U+61-7A; }
+p, text { font: 16px/20px R; }
+</style>
+<p>ABab 12 xyZ</p>
+<p>All WORDS</p>
+<div><svg width="240" height="60" role="img" aria-label="two lines"><text x="0" y="20">ABab 12 xyZ</text><text x="0" y="45">All WORDS</text></svg></div>

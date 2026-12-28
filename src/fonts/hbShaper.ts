@@ -154,7 +154,7 @@ const shapes: Map<string,Omit<HbRun,'widthPx'>&{ units: number; }> = new Map();
  * Shape one word. `featureTags` empty means "HarfBuzz script defaults only".
  *
  * @remarks
- * `language` is a BCP 47 tag and is applied *after* guessSegmentProperties(), which would otherwise overwrite it with the language guessed from the text. Nothing in the composition supplies one this round — `textMeasure` reads no `lang` into a shaping call — so `locl` never fires; the parameter is the port's and is what a host that grows a language story would fill.
+ * `language` is a BCP 47 tag and is applied *after* guessSegmentProperties(), which would otherwise overwrite it with the language guessed from the text. `textMeasure` hands it the nearest `lang`, as the browser does, so a face's `locl` forms fire.
  *
  * @throws {CasterError} A feature string HarfBuzz rejects; and a key nothing was loaded under.
  */

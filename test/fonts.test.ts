@@ -19,6 +19,8 @@ import { buildToUnicode } from '../src/fonts/toUnicode.ts';
 import { sha256Hex, textColumns } from '../src/displayList/build.ts';
 import { sha256Bytes } from '../src/sha256.ts';
 import { matchFace } from '../src/fonts/fontResolve.ts';
+import { charsOf, cutAndPrint, SMALL_PAGE } from './cut.ts';
+import { inPage } from './inPage.ts';
 import { programStats, sfntEntries } from '../src/fonts/fontProgram.ts';
 import { loadSubsetter, subsetFace } from '../src/fonts/hbSubset.ts';
 import { CasterError, FontUnavailableError } from '../src/errors.ts';
@@ -376,4 +378,57 @@ test('a face with no PostScript name is named Family-Style from its family and s
   // Codice 128, from the tester's report of 2026-11-03 (specimens, cases/font-senza-nome-postscript): the name table carries IDs 1 (Codice 128) and 2 (Regular) and no 6, and the print threw on the missing name.
   const descriptor = await descriptorOf(CODICE);
   assert.match(descriptor, /\/FontName \/Codice128-Regular\n/);
+});
+
+test('a family split by unicode-range is one composite face, and where ranges overlap the last declared wins', async () => {
+  const answer = await inPage<{ split: string[][]; overlap: string[][]; one: string[][]; space: string[] }>('fonts/fontResolve', `(async () => {
+    await (await import('/src/capabilities.js')).load(['harfbuzz']);
+    const url = '/fixtures/specimen/fonts/CrimsonText-Regular.ttf';
+    (await import('/src/fonts/hbShaper.js')).loadFont(url, new Uint8Array(await (await fetch(url)).arrayBuffer()));
+    const face = (id, range) => ({ id, family: 'Split', url, weight: [400, 400], style: 'normal', stretch: [100, 100], unicodeRange: m.parseUnicodeRange(range), platformFamily: 'Crimson Text' });
+    const request = { families: ['Split'], weight: 400, style: 'normal', stretch: 100, synthesis: { weight: true, style: true } };
+    const runs = (...table) => m.resolveWord('ABab', request, table, 16).runs.map((r) => [r.text, r.face]);
+    const first = (...table) => m.matchFace(table, 'Split', request).face.id;
+    return {
+      split: runs(face('low', 'U+0-60'), face('high', 'U+61-FFFF')),
+      overlap: runs(face('first', 'U+0-FFFF'), face('last', 'U+61-FFFF')),
+      one: runs(face('only', 'U+0-FFFF')),
+      space: [first(face('low', 'U+0-60'), face('high', 'U+61-FFFF')), first(face('high', 'U+61-FFFF'), face('low', 'U+0-60'))],
+    };
+  })()`);
+  assert.deepEqual(answer.split, [['AB', 'low'], ['ab', 'high']]);
+  assert.deepEqual(answer.overlap, [['AB', 'first'], ['ab', 'last']]);
+  assert.deepEqual(answer.one, [['ABab', 'only']]);
+  // The first available font is the one that holds the space.
+  assert.deepEqual(answer.space, ['low', 'low']);
+});
+
+test('a run in a fallback face stands on the line’s baseline, the first available font’s', async () => {
+  const printed = await cutAndPrint(readFileSync(new URL('../fixtures/faces/fallback.html', import.meta.url), 'utf8'), SMALL_PAGE);
+  const drawn = charsOf(printed);
+  assert.equal(drawn.map((c) => c.char).join(''), 'xxαxx');
+  assert.notEqual(drawn[2].font, drawn[0].font, 'the alpha is set in the fallback face');
+  for (const c of drawn) assert.ok(Math.abs(c.baseline - drawn[0].baseline) <= 0.01, `"${c.char}" stands at ${c.baseline}, the line at ${drawn[0].baseline}`);
+});
+
+test('a family split by unicode-range prints each letter in its face, with the browser’s gaps, in HTML and in SVG', async () => {
+  // The gap between the two words of "All WORDS" as the browser placed them, in the paragraph and in the drawing, in px.
+  const gaps = `(() => {
+    const range = document.createRange();
+    const node = document.querySelectorAll('p')[1].firstChild;
+    const box = (from) => { range.setStart(node, from); range.setEnd(node, from + 1); return range.getBoundingClientRect(); };
+    const text = document.querySelectorAll('text')[1];
+    return [box(4).left - box(2).right, text.getStartPositionOfChar(4).x - text.getEndPositionOfChar(2).x];
+  })()`;
+  // The fixture's sheet goes in the head, so both faces are asked for before the cut.
+  const [css, body] = readFileSync(new URL('../fixtures/faces/ranges.html', import.meta.url), 'utf8').split('<style>')[1].split('</style>');
+  const printed = await cutAndPrint(body, `${SMALL_PAGE} ${css}`, {}, gaps);
+  const lines = new Map<number, ReturnType<typeof charsOf>>();
+  for (const c of charsOf(printed)) lines.set(c.baseline, [...lines.get(c.baseline) ?? [], c]);
+  assert.deepEqual([...lines.values()].map((line) => line.map((c) => c.char).join('')), ['ABab 12 xyZ', 'All WORDS', 'ABab 12 xyZ', 'All WORDS']);
+  for (const c of [...lines.values()].flat().filter((c) => c.char !== ' ')) assert.match(c.font, /[a-z]/u.test(c.char) ? /JetBrains/u : /Crimson/u, `"${c.char}" is set in ${c.font}`);
+  [...lines.values()].filter((_, i) => i % 2 === 1).forEach((line, i) => {
+    const gap = line[4].x - line[2].right;
+    assert.ok(Math.abs(gap - printed.seen[i] * 0.75) <= 0.1, `${i === 0 ? 'HTML' : 'SVG'}: the gap is ${gap} pt, the browser's ${printed.seen[i] * 0.75}`);
+  });
 });

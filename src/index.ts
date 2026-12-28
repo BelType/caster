@@ -29,7 +29,7 @@ import { beginChains, toPdfMatrix } from './coordinates/ctm.ts';
 import { walkStructure, headingBreaks } from './walk/structure.ts';
 import { paintOrderOf } from './walk/paintOrder.ts';
 import { defaultIntrinsics, domPathOf, holdDomPaths, measureText, releaseDomPaths } from './measure/textMeasure.ts';
-import { assertConserved, assertGeneratedConserved, assertNothingBeside } from './measure/conservation.ts';
+import { assertConserved, assertGeneratedConserved, assertNothingBeside, outsideFlow, sliceAbove } from './measure/conservation.ts';
 import { assertTiled } from './measure/tiling.ts';
 import { deriveIntervals } from './adapters/intervals.ts';
 import { instanceCoords } from './fonts/axisMap.ts';
@@ -44,7 +44,7 @@ import { colourWith, paragraphMcidsOf, recordsOf, runsWith } from './displayList
 import { pageLabelRuns } from './emit/pageLabels.ts';
 import { PX_TO_PT, round3 } from './coordinates/units.ts';
 import { PAGE_LABEL_PROPERTY } from './emit/pageLabels.ts';
-import { collectCssBoxes, decorationOf, textClips, textDecorationVectors } from './vectors/cssBoxes.ts';
+import { collectCssBoxes, decorationOf, pictureClips, textClips, textDecorationVectors } from './vectors/cssBoxes.ts';
 import { walkDecorations } from './vectors/decorations.ts';
 import { BAND_INSET_PX, BLINK_SOURCE, MAX_DILATION_PX, glyphsOfRun, skipInkUnderlines, underlinesOf } from './vectors/skipInk.ts';
 import { collectTableBorders } from './vectors/tableBorders.ts';
@@ -53,8 +53,10 @@ import { collectSvg } from './vectors/svgGeometry.ts';
 import { matchFace, requestFor } from './fonts/fontResolve.ts';
 import { isolateBlends } from './vectors/blendIsolation.ts';
 import { collectListMarkers } from './vectors/listMarkers.ts';
+import { fadesOf } from './walk/fade.ts';
 import { declaresHints, elementColor, holdHints, registerHintProperties, releaseHints } from './colour/colorHints.ts';
 import { convertibleRuns, conversionRecord, lcmsImageConverter, lcmsTransform, textWorklist, wasmConversion } from './colour/rgbToCmyk.ts';
+import type { Matrix } from './coordinates/matrix.ts';
 import type { ImageConverter } from './colour/rgbToCmyk.ts';
 import { parsePng } from './images/png.ts';
 import { parseJpeg } from './images/jpeg.ts';
@@ -319,7 +321,7 @@ export async function print(input: PrintInput, given: GivenOptions = {}): Promis
     // The image bytes, before the measurement rather than after it. The order of `coordinates-and-pages.md` (E10) puts everything that is not a measurement outside the neutralised window, and this is outside it in both directions: fetching reads no layout at all. It has to happen first because only the file says what an image's stored pixel size and EXIF orientation are — `naturalWidth` is the size after the engine applied the orientation, so a sideways-stored JPEG measured from the DOM was placed with the identity orientation and printed on its side, with the file's own tag in the report saying otherwise.
     const imageBytes = await fetchImages(walk.images, gateway);
     // A facsimile (DESIGN.md S80) is a page of another PDF: fetched, opened and refused here, before the measurement, because the measurement places it by the page's own size.
-    const facsimiles = await loadFacsimiles(walk.images, gateway);
+    const facsimiles = await loadFacsimiles(walk.images, gateway, report.warnings);
     // An appended document is fetched, opened and refused here too, before the list; its page label is the author's, declared on the object (FR-015).
     const appended = await loadAppended(aside, gateway, accessible !== 'none');
     for (const source of appended) report.warnings.push(...source.warnings);
@@ -334,7 +336,8 @@ export async function print(input: PrintInput, given: GivenOptions = {}): Promis
 
     // From here to the end nothing adds, removes or moves an element under the strip, so every address is counted once again (`holdDomPaths`).
     holdDomPaths();
-    const order = paintOrderOf(container, strip.pages.flatMap((page) => page.flow));
+    const presentedFlow = strip.pages.flatMap((page) => page.flow);
+    const order = paintOrderOf(container, presentedFlow);
 
     // One `beginChains` for the whole export. A second would capture the `transform: none` the first wrote. Declared outside the `try` so the `finally` can restore it however the export ends.
     // R5's clip, measured once per page before the chains are opened, page-local. The foot is the flow box's bottom, which is the cut's extent and so the boundary a straddling block's tail is clipped at (*R5's clip boundary is `.flow`, not `.content-area`*, S22). The head is the page box — the page element's own top, which is where page-local px begin — because that is the engine's clip there: ink above the page area and inside the page box is painted, ink above the page box is not (*R5's head is the page box and its foot is the cut*, S69).
@@ -349,13 +352,14 @@ export async function print(input: PrintInput, given: GivenOptions = {}): Promis
     // Inside a painted slice the wrapper's own clip is the head (*the slice wrapper's clip*, S69).
     const sliceTops = new Map<Element, number | null>();
     const sliceTopOf = (page: number, element: Element) => {
-      const shell = element.closest('[data-beltype~="shell"]');
+      const shell = sliceAbove(element);
       if (!shell) return null;
       if (!sliceTops.has(shell)) sliceTops.set(shell, toLocalOn(shell.getBoundingClientRect(), page)?.yPx ?? null);
       return sliceTops.get(shell) ?? null;
     };
+    const outside = new Map<Element, boolean>();
     const clipToPage = ( page: number,  element: Element): PageClip | null => {
-      const area = strip.inMargin?.(element) ? null : contentAreas[page] ?? null;
+      const area = strip.inMargin?.(element) || outsideFlow(element, container, outside) ? null : contentAreas[page] ?? null;
       const sliceTopPx = area ? sliceTopOf(page, element) : null;
       return area && sliceTopPx !== null ? { ...area, sliceTopPx } : area;
     };
@@ -379,15 +383,20 @@ export async function print(input: PrintInput, given: GivenOptions = {}): Promis
       if (!match || match.synthesis.bold || match.synthesis.italic) throw new CasterError(`caster: no face matched the <text> at ${domPathOf(element, container)} without synthesis, which the engine forbids`, { element: domPathOf(element, container) });
       return { url: match.face.url, coords: instanceCoords(getComputedStyle(element), match.face.axes ?? {}) };
     };
-    const svg = collectSvg({ container, order, roots: walk.svgs, chains, clipToPage, faceOf });
+    // The clips of the boxes around a picture or a drawing, inside its chain.
+    const pictureClipsOf = (picture: Element, page: number, chain: Matrix|null) => pictureClips(picture, container, container.getBoundingClientRect(), page, chains as ChainContext, chain ? toPdfMatrix(chain, pageGeometryFor(page)) : null);
+    const svg = collectSvg({ container, order, roots: walk.svgs, chains, clipToPage, faceOf, pictureClipsOf });
     // Blink paints the disc, circle and square markers as shapes, not glyphs; each is drawn under the `Lbl` the walk gave it (`vectors/listMarkers.js`).
     const markers = collectListMarkers(walk.markerShapes, { order, chains, container });
     for (const artifact of [...boxes.artifacts, ...svg.artifacts, ...grid.artifacts]) walk.artifacts.push(artifact);
     step('walk');
 
     // 8 — measure, inside the one neutralised window.
+    const fadeOf = fadesOf(container, (element) => domPathOf(element, container));
     const measurement = measureText(container, table.descriptors, {
+      fadeOf,
       blocks: walk.blocks,
+      presented: presentedFlow,
       ownerOf: walk.ownerOf,
       paints: walk.paints,
       images: walk.images.map((i) => ({ path: i.path, element: i.element, box: i.box })),
@@ -410,6 +419,7 @@ export async function print(input: PrintInput, given: GivenOptions = {}): Promis
       pageElementOf: strip.pageElementOf,
       // The clips of an element that hides its overflow bind its text as they bind its boxes, through the same function: text outside the padding box is not painted by the browser, and so not by the file.
       clipsOf: (parent, page, chain) => textClips(parent, container, container.getBoundingClientRect(), page, chains as ChainContext, chain ? toPdfMatrix(chain, pageGeometryFor(page)) : null),
+      pictureClipsOf,
       imageIntrinsicsOf: (request, index) => {
         // A facsimile is CONTAINED in its element's box, centred, as the preview's canvas is (`object-fit: contain`, set by the presenter on the canvas, not on the element — the element shows fallback content and is not a replaced element, so its own computed `object-fit` is not the fit). When the box has the page's ratio, contain and fill are the same rectangle.
         const loaded = facsimiles.get(walk.images[index].src);
@@ -560,6 +570,8 @@ export async function print(input: PrintInput, given: GivenOptions = {}): Promis
       }
     });
     const displayListMs = now() - listStart;
+    // The pages of the file, the appended documents' included, which the measurement never saw.
+    report.timing!.pages = displayList.info.pageCount;
     // The writer reads no DOM, so a refusal of its names the item it was writing (`listItem`); the block is named here, from the origins the list keeps beside it. Either writer is handed the same list and returns the same `WriterResult` (the `writer` flag).
     const emitted = await (options.writer === 'forme' ? writeWithForme(displayList, input.formePort, input.formeKeepsBlobs) : emitStructure(displayList)).catch((error) => {
       if (error instanceof CasterError && error.listItem && error.element === undefined) {
@@ -589,7 +601,7 @@ export async function print(input: PrintInput, given: GivenOptions = {}): Promis
       ...(written.colour ? { color: colourWith(displayList, written.colour, originAt, (at) => convertedRuns.has(originAt(at).run), conversion) } : {}),
       paint: written.paint,
       paintOrder: order.order,
-      deferred: [...boxes.deferred, ...grid.deferred, ...svg.deferred, ...decorations.deferred],
+      deferred: [...boxes.deferred, ...grid.deferred, ...svg.deferred, ...decorations.deferred, ...measurement.deferred],
       rasterDpi: options.rasterDpi,
       vectorNotes: {
         paintOrderMode: options.paintOrder,
