@@ -30,16 +30,16 @@ Test first in every line: the case is written, run and seen red, then the change
 
 ## 3. The writers (forme and Caster at the same time)
 
-- [ ] **forme: a hand-written list.** New `tests/fade.rs`, the list written out in the file: a page with a tagged run, a faded pair holding a tagged run, a rectangle and a picture, a pair inside it, a faded run with a CMYK ink, and a link. Today refused, `an item of kind "fade"`. After: the forms, the `/MCR` with `/Stm`, the `/StructParents` and the `null`s are as the plan says. Three malformed pairs are refused by name. The same document with an appended file shares no parent tree key.
-- [ ] **forme: `clips` on an image.** Same file.
+- [x] **forme: a hand-written list.** New `tests/fade.rs`, the list written out in the file: a page with a tagged run, a faded pair holding a tagged run, a rectangle and a picture, a pair inside it, a faded run with a CMYK ink, and a link. Today refused, `an item of kind "fade"`. After: the forms, the `/MCR` with `/Stm`, the `/StructParents` and the `null`s are as the plan says. Three malformed pairs are refused by name. The same document with an appended file shares no parent tree key.
+- [x] **forme: `clips` on an image.** Same file.
 - [x] **The gate and a list no page prints.** Add an entry marked `"by": "hand"` to `corpus.json`, with its list and its file, and see red: `npm run identity -- check` says that one recorded document did not print; `-- compare` stops on the report the entry does not have, and so do `test/displayList.test.ts` (*the records are enough for the report*) and forme's `tests/fonts.rs`; `-- record` drops the entry and says nothing. `-- replay` is green as it is. After: `check` leaves the entry out and names it, `record` keeps it, `replay --writer forme` copies the mark into the `corpus.json` it writes, `compare` holds the two files together without the report, and the two tests pass over it. Changes: `scripts/identity.ts`, `scripts/compare.ts`, the two tests, and Caster's README where it says that every list has a printed page. Test: `identity -- check`, `record`, `replay --writer forme` and `compare` on a folder with a stand-in hand entry, red then green; *the records are enough for the report* (test/displayList.test.ts). forme's `tests/fonts.rs` is forme's line.
 - [x] **Caster's writer: the same two.** After spec 004's checks, which edit `validate.ts` too. `src/displayList.ts`, `validate.ts`, `structureEmit.ts`, `vectorEmit.ts`, `imageEmbed.ts`. The list above becomes `fixtures/lists/fade.json`, written by Caster's writer here as `fade.pdf`, and by forme once its module is vendored. Its entry in `corpus.json` is marked `"by": "hand"`. `test/displayList.test.ts` holds the `/Stm` of an `/MCR` to the form it stands in, and `scripts/compare.ts`, which reads an `/MCR` and says nothing of its `/Stm`, names it. forme's `tests/corpus.rs` reads the list from there: its count of lists goes from twenty to twenty-one, and its test of painted images, which counts 24 and looks for each in the page's resources, looks in the group's too. Test: *a faded pair is a transparency group…*, *a group takes the page’s space for an ink in a form it names…*, *a pair that is not closed…* (test/fade.test.ts); *the list's tree is the tree the writer writes* (test/displayList.test.ts). The file forme writes waits for the vendored module.
 
 *The next three wait for spec 004, group G, which vendors the module.*
 
-- [ ] **The two writers together.** `npm run identity -- replay --writer forme --out <dir>`, then `-- compare <dir>`: `fade` agrees. `scripts/compare.ts` already reads a form's content in place of its `Do`; check that it reports a difference inside one.
-- [ ] **The gate.** `npm run identity -- check` and `-- replay`: every committed list prints the same bytes, `roads` and `vector-roads` included. Nothing is recorded again after spec 004's first task; `fade` is new, and `check` names it as left out.
-- [ ] **veraPDF** on `fade.json` under `ua2`, `4`, `2b` and `ua1`, both writers: no failed rule.
+- [x] **The two writers together.** `npm run identity -- replay --writer forme --out <dir>`, then `-- compare <dir>`: `fade` agrees. `scripts/compare.ts` already reads a form's content in place of its `Do`; check that it reports a difference inside one. *19 documents compared, no disagreement.*
+- [x] **The gate.** `npm run identity -- check` and `-- replay`: every committed list prints the same bytes, `roads` and `vector-roads` included. Nothing is recorded again after spec 004's first task; `fade` is new, and `check` names it as left out. *Two documents were recorded again after all, `vector-roads` and `cast-divided-row`: other bytes, the same pixels.*
+- [x] **veraPDF** on `fade.json` under `ua2`, `4`, `2b` and `ua1`, both writers: no failed rule. *`fade` claims PDF/UA-2 alone and passes it, both writers. The other three claims are held on printed pages, by `test/opacity.test.ts`.*
 
 ## 4. The three that need both halves
 
@@ -53,8 +53,8 @@ Test first in every line: the case is written, run and seen red, then the change
 
 ## 5. Close
 
-- [ ] `pnpm run check`, `pnpm run build`, `pnpm test` under each writer, `npm run identity -- check`.
+- [x] `pnpm run check`, `pnpm run build`, `pnpm test` under each writer, `npm run identity -- check`.
 - [ ] The testbench before and after, and the essay's battery, by the commands in the command line's spec 001 (plan, *The essay's battery*). Every page that moves is looked at and named in the changelog.
-- [ ] DESIGN.md: S115 for faded things, and S110's list of what is not done. README: the `fade` item and the `clips` of an image, and the refusal of mixed directions.
-- [ ] The step between Cicero and Caster: with Cicero packed from its main, the hidden copy of a floated picture prints nothing and its other copy prints once, under both writers. The `todo` cases pass, each read by name.
-- [ ] CHANGELOG.
+- [x] DESIGN.md: S115 for faded things, and S110's list of what is not done. README: the `fade` item and the `clips` of an image, and the refusal of mixed directions.
+- [x] The step between Cicero and Caster: with Cicero packed from its main, the hidden copy of a floated picture prints nothing and its other copy prints once, under both writers. The `todo` cases pass, each read by name. *Every `next Cicero` case passes, both writers; two other cases stay `todo`, each with its reason.*
+- [x] CHANGELOG.

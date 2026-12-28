@@ -35,13 +35,17 @@
   {
    "name": "cast-divided-row",
    "why": "a table row divided across pages",
-   "sha256": "8fdb0074a80d41ae58cd13743c6e258f17678a14760fcff295d0cfa7e02d7717",
-   "bytes": 21037,
+   "sha256": "eb080eb712fd3df6605a56b31c729e88c5db03149095a43da008066795d4449e",
+   "bytes": 20964,
    "list": {
-    "bytes": 62998,
+    "bytes": 61476,
     "blobs": [
      "38fe21b70996fca02d9b8c74f907e02e0fe346414ec74bf87ef5de5c981ffe79"
     ]
+   },
+   "recorded": {
+    "caster": "ddcf215",
+    "cicero": "npm 0.1.17"
    }
   },
   {

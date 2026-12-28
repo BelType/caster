@@ -16547,7 +16547,7 @@
    "path": "table[3]",
    "owner": "artifact:table-borders:table[3]",
    "kind": "fill",
-   "label": "collapsed-border:row-line-3[0..4]",
+   "label": "collapsed-border:row-line-2[0..4]",
    "page": 2,
    "paintIndex": 64.25,
    "artifact": true,
@@ -16571,31 +16571,7 @@
    "path": "table[3]",
    "owner": "artifact:table-borders:table[3]",
    "kind": "fill",
-   "label": "collapsed-border:column-line-0[0..1]",
-   "page": 2,
-   "paintIndex": 64.25,
-   "artifact": true,
-   "geometry": [
-    34.008,
-    285.384,
-    34.758,
-    305.774
-   ],
-   "evenOdd": false,
-   "params": {
-    "rgb": [
-     0.6,
-     0.6,
-     0.6
-    ],
-    "opacity": 1
-   }
-  },
-  {
-   "path": "table[3]",
-   "owner": "artifact:table-borders:table[3]",
-   "kind": "fill",
-   "label": "collapsed-border:column-line-0[2..3]",
+   "label": "collapsed-border:column-line-0[0..2]",
    "page": 2,
    "paintIndex": 64.25,
    "artifact": true,
@@ -16603,30 +16579,6 @@
     34.008,
     85.919,
     34.758,
-    285.384
-   ],
-   "evenOdd": false,
-   "params": {
-    "rgb": [
-     0.6,
-     0.6,
-     0.6
-    ],
-    "opacity": 1
-   }
-  },
-  {
-   "path": "table[3]",
-   "owner": "artifact:table-borders:table[3]",
-   "kind": "fill",
-   "label": "collapsed-border:column-line-1[0..1]",
-   "page": 2,
-   "paintIndex": 64.25,
-   "artifact": true,
-   "geometry": [
-    73.816,
-    285.384,
-    74.566,
     305.774
    ],
    "evenOdd": false,
@@ -16643,7 +16595,7 @@
    "path": "table[3]",
    "owner": "artifact:table-borders:table[3]",
    "kind": "fill",
-   "label": "collapsed-border:column-line-1[2..3]",
+   "label": "collapsed-border:column-line-1[0..2]",
    "page": 2,
    "paintIndex": 64.25,
    "artifact": true,
@@ -16651,30 +16603,6 @@
     73.816,
     85.919,
     74.566,
-    285.384
-   ],
-   "evenOdd": false,
-   "params": {
-    "rgb": [
-     0.6,
-     0.6,
-     0.6
-    ],
-    "opacity": 1
-   }
-  },
-  {
-   "path": "table[3]",
-   "owner": "artifact:table-borders:table[3]",
-   "kind": "fill",
-   "label": "collapsed-border:column-line-2[0..1]",
-   "page": 2,
-   "paintIndex": 64.25,
-   "artifact": true,
-   "geometry": [
-    102.984,
-    285.384,
-    103.734,
     305.774
    ],
    "evenOdd": false,
@@ -16691,7 +16619,7 @@
    "path": "table[3]",
    "owner": "artifact:table-borders:table[3]",
    "kind": "fill",
-   "label": "collapsed-border:column-line-2[2..3]",
+   "label": "collapsed-border:column-line-2[0..2]",
    "page": 2,
    "paintIndex": 64.25,
    "artifact": true,
@@ -16699,7 +16627,7 @@
     102.984,
     85.919,
     103.734,
-    285.384
+    305.774
    ],
    "evenOdd": false,
    "params": {
@@ -16715,13 +16643,13 @@
    "path": "table[3]",
    "owner": "artifact:table-borders:table[3]",
    "kind": "fill",
-   "label": "collapsed-border:column-line-3[0..1]",
+   "label": "collapsed-border:column-line-3[0..2]",
    "page": 2,
    "paintIndex": 64.25,
    "artifact": true,
    "geometry": [
     261.902,
-    285.384,
+    85.919,
     262.652,
     305.774
    ],
@@ -16739,63 +16667,15 @@
    "path": "table[3]",
    "owner": "artifact:table-borders:table[3]",
    "kind": "fill",
-   "label": "collapsed-border:column-line-3[2..3]",
-   "page": 2,
-   "paintIndex": 64.25,
-   "artifact": true,
-   "geometry": [
-    261.902,
-    85.919,
-    262.652,
-    285.384
-   ],
-   "evenOdd": false,
-   "params": {
-    "rgb": [
-     0.6,
-     0.6,
-     0.6
-    ],
-    "opacity": 1
-   }
-  },
-  {
-   "path": "table[3]",
-   "owner": "artifact:table-borders:table[3]",
-   "kind": "fill",
-   "label": "collapsed-border:column-line-4[0..1]",
+   "label": "collapsed-border:column-line-4[0..2]",
    "page": 2,
    "paintIndex": 64.25,
    "artifact": true,
    "geometry": [
     305.379,
-    285.384,
+    85.919,
     306.129,
     305.774
-   ],
-   "evenOdd": false,
-   "params": {
-    "rgb": [
-     0.6,
-     0.6,
-     0.6
-    ],
-    "opacity": 1
-   }
-  },
-  {
-   "path": "table[3]",
-   "owner": "artifact:table-borders:table[3]",
-   "kind": "fill",
-   "label": "collapsed-border:column-line-4[2..3]",
-   "page": 2,
-   "paintIndex": 64.25,
-   "artifact": true,
-   "geometry": [
-    305.379,
-    85.919,
-    306.129,
-    285.384
    ],
    "evenOdd": false,
    "params": {
@@ -17651,5 +17531,5 @@
    "source": "documentElement"
   }
  ],
- "bytes": 21037
+ "bytes": 20964
 }

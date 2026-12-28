@@ -76,8 +76,8 @@ All page tests below use a page of 300 by 260 px with margins of 30 px and lines
 
 ## E. Close
 
-- [ ] E1. `pnpm run check`, `pnpm run build`, `pnpm test`, and `CASTER_WRITER=forme pnpm test`.
-- [ ] E2. `npm run identity -- check` and `-- replay`. *Every document of the corpus is the same bytes. One that moves is explained by name in the changelog, against the table in the plan, before it is recorded again.*
-- [ ] E3. DESIGN.md: S114, and the amendments the plan lists. CHANGELOG.md. The line on the `tiling` suite in CLAUDE.md.
+- [x] E1. `pnpm run check`, `pnpm run build`, `pnpm test`, and `CASTER_WRITER=forme pnpm test`. *Done 2026-12-28: no failure under either writer, with Cicero 0.1.17 and with the next one.*
+- [x] E2. `npm run identity -- check` and `-- replay`. *Every document of the corpus is the same bytes. One that moves is explained by name in the changelog, against the table in the plan, before it is recorded again.* *`cast-divided-row` and `vector-roads` moved, with the same pixels.*
+- [x] E3. DESIGN.md: S114, and the amendments the plan lists. CHANGELOG.md. The line on the `tiling` suite in CLAUDE.md. *But for the line in CLAUDE.md, which this repository does not hold.*
 
 The command line's two changes, the rewriting of the sheets before `prepare()` and `--check` with an appended form, are in its own spec 001, group A.
