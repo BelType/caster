@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **A closed `<details>` prints its summary and nothing else.** One with a paragraph inside was refused; one with a picture, a painted box, a table or bare words printed them over the text that follows, and said nothing. The same holds for `content-visibility: hidden`: what the browser skips is on no page (DESIGN.md S114, amended 2026-12-29).
+- **`text-overflow: ellipsis` draws its ellipsis**, where Chromium draws it and in the box's own font. The line was cut at the edge of its box and nothing said so. The letters the ellipsis hides are not in the file, so a copied or spoken line ends with "…" too.
+- **An ellipsis this printer does not draw is named** in the report's `deferred`: a line from right to left or down the page, a line whose end is a picture or an `inline-block`, and `-webkit-line-clamp`.
+
 ## 0.2.17 — 2026-12-29
 
 **Some documents that printed until now are refused by name**: a counter in Hebrew, Armenian, Chinese, Korean or Ethiopic numerals or in a style the author declares, which printed decimal; a word that mixes right-to-left letters with digits or left-to-right letters; a word the cut leaves on no page. Each printed something else than the page shows.

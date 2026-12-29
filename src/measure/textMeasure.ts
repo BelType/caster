@@ -27,12 +27,14 @@ import { beginChains, invert, inverseRectOf, isIdentityMatrix } from '../coordin
 import { colorKey } from '../colour/colorHints.ts';
 import { isCssColor, parseCssColor } from '../vectors/vector.ts';
 import { clusterMetrics, splitForRaster } from './emoji.ts';
-import { above, hiddenLine, lineTop, lineWindows } from './conservation.ts';
+import { above, hiddenLine, isSkipped, lineTop, lineWindows } from './conservation.ts';
+import { ellipses } from './ellipsis.ts';
 import { presentedChildren } from '../walk/paintOrder.ts';
 import { CasterError } from '../errors.ts';
 import { fontVariantTags } from './fontVariant.ts';
 
 import type { CasterErrorContext } from '../errors.ts';
+import type { Ellipsis } from './ellipsis.ts';
 import type { Coords } from '../fonts/axisMap.ts';
 import type { FaceDescriptor, FaceMatch, FaceRequest } from '../fonts/fontResolve.ts';
 import type { Matrix, PathSegment, PlacedImage } from '../images/imagePlace.ts';
@@ -512,6 +514,8 @@ export type RawSegment = {
   end: number;
   spaceBefore: boolean;
   spaceAfter: boolean;
+  /** Set where this is no word but the ellipsis the browser draws after the last letter that stays; `start` and `end` are the cut. */
+  ellipsis?: Ellipsis;
 };
 /** Both baseline probes' readings for one segment. */
 export type ProbeReading = {
@@ -685,7 +689,7 @@ function rawSegments(p: HTMLElement, blockSet?: Set<Element>): RawSegment[] {
         // KaTeX writes the formula twice, and only one of the two is painted (beltype#25). `<span class="katex-mathml">` holds a `<math>` for a reader that speaks MathML and the author's own TeX inside `<annotation encoding="application/x-tex">`; `<span class="katex-html">` holds the positioned spans the eye sees. KaTeX's own sheet hides the first half at `clip: rect(1px,1px,1px,1px)` with `position: absolute` and a width and height of one pixel, which is not `display: none` — so its `<math>` glyph text does produce rectangles, and a walk that measured it painted ghost glyphs in a family (`math`, from the MathML Core UA sheet) no document supplies bytes for, while the annotation's TeX source produced no rectangle at all and refused by name. The whole subtree is skipped, which is the same rule `structure.js` already applies from the other side: the `.katex` span is one `Formula` whose `/Alt` is that annotation, and the glyphs that are measured and painted are the `.katex-html` half.
         if (node.parentElement?.closest('.katex-mathml')) continue;
         // Text that is not shown is no word of the page: under `display: none` or `hidden` it has no box, and under `visibility: hidden` its box paints nothing (codeberg.org/BelType/caster issues 16 and 17). The browser answers for the whole ancestry, and a `visibility: visible` child of a hidden parent is shown again, as the census in `conservation.ts` reads it.
-        if (!node.parentElement?.checkVisibility({ visibilityProperty: true })) continue;
+        if (!node.parentElement?.checkVisibility({ visibilityProperty: true }) || isSkipped(node)) continue;
         const text = (node as Text).data;
         let last = 0;
         for (const match of text.matchAll(/\S+/g)) {
@@ -1133,6 +1137,23 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
     const deferred = new Map<string, DeferredRecord>();
     const note: Note = (path, feature, paintedAs) => void deferred.set(`${path}\n${feature}`, { path, feature, paintedAs });
     const noted = new Set<Element>();
+    const cutAtEllipsis = ellipses((box) => {
+        const style = getComputedStyle(box);
+        const sizePx = parseFloat(style.fontSize);
+        const spacingPx = parseFloat(style.letterSpacing) || 0;
+        const request = requestFor(box);
+        const primary = matchFace(table, familyOf(box, request), request);
+        // No face matched: the word beside the ellipsis is refused by name where it is shaped.
+        if (!primary) return { text: '…', widthPx: 0 };
+        const shape = (text: string) => shapeWord(primary.face.url, text, sizePx, featureTagsFor(style, spacingPx, { element: pathOf(box) }), languageOf(box), shaperVariations(coordsOf(box, primary.face)));
+        // Blink writes three full stops where the box's own font has no U+2026.
+        const text = shape('…').gids.includes(0) ? '...' : '…';
+        const { advances } = shape(text);
+        return { text, widthPx: (advances.reduce((a, b) => a + b, 0) / upemOf(primary.face.url)) * sizePx + advances.length * spacingPx };
+    }, (element) => {
+        const style = getComputedStyle(element);
+        return ascentPx(`${style.fontStyle} ${style.fontWeight} ${parseFloat(style.fontSize)}px ${style.fontFamily}`);
+    }, (element, feature, paintedAs) => note(pathOf(element), feature, paintedAs));
     /** One walk up to the nearest `lang` per element, not per word. */
     const languages = new Map<Element, string | undefined>();
     const windowOf = lineWindows(container);
@@ -1161,9 +1182,11 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                 ...(paintIndexOf(p, 'content') !== undefined ? { paintIndex: paintIndexOf(p, 'content') } : {}),
                 text: p.textContent ?? '',
             });
-            for (const item of rawSegments(p, blockSet)) {
-                claimed.add(item.node);
-                const parent: Element|null = item.node.parentElement;
+            const words = rawSegments(p, blockSet);
+            // The letters an ellipsis hides are the author's choice, as those a box clips are: their node is claimed and they are not in the file.
+            for (const { node } of words) claimed.add(node);
+            for (const item of cutAtEllipsis(words)) {
+                const parent: Element|null = item.ellipsis?.box ?? item.node.parentElement;
                 if (!parent)
                     throw new CasterError('caster: text node without a parent element');
                 const style = getComputedStyle(parent);
@@ -1171,7 +1194,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                 const sizePx = parseFloat(style.fontSize);
                 const letterSpacingPx = style.letterSpacing === 'normal' ? 0 : parseFloat(style.letterSpacing);
                 const features = featureTagsFor(style, letterSpacingPx, { element: pathOf(parent) });
-                const owner = ownerOf(parent);
+                const owner = ownerOf(item.node.parentElement as Element);
                 const declaredColor = options.colorOf?.(parent);
                 const declaredDecoration = options.decorationOf?.(parent);
                 if (!languages.has(parent)) languages.set(parent, languageOf(parent));
@@ -1183,7 +1206,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                     throw new CasterError(`caster: no face in ${family} matched ${JSON.stringify(request)}`);
                 const primaryCoords = coordsOf(parent, primary.face);
                 // E12A (`images.md`): a word may contain a cluster no font program can show. Without the option the word is one part and the loop below is that of E3 (`text-emission.md`) exactly; with it the word is split into the runs the shaper can carry and the clusters that become pictures, and the two are measured separately because they are measured against different things.
-                const wordText = transformCase(item.node.data.slice(item.start, item.end), style, pathOf(parent), true, language);
+                const wordText = item.ellipsis?.text ?? transformCase(item.node.data.slice(item.start, item.end), style, pathOf(parent), true, language);
                 const rasterParts = options.emoji
                     ? splitForRaster(wordText, item.start)
                     : [{ start: item.start, end: item.end, emoji: false, text: wordText }];
@@ -1237,14 +1260,14 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                         });
                         continue;
                     }
-                    const rects = rectsOf(item.node, part.start, part.end);
+                    const rects = item.ellipsis ? [item.ellipsis.rect] : rectsOf(item.node, part.start, part.end);
                     if (rects.length === 0)
                         throw new CasterError(`caster: no rect for ${JSON.stringify(item.node.data.slice(part.start, part.end))}`);
                     const pieces: { start: number; end: number; rect: DOMRect; hyphen: boolean; }[] = rects.length === 1
                         ? [{ start: part.start, end: part.end, rect: rects[0], hyphen: false }]
                         : splitByRect(item.node, part.start, part.end);
                     pieces.forEach((piece, pieceIndex) => {
-                        const word = transformCase(item.node.data.slice(piece.start, piece.end), style, pathOf(parent), piece.start === item.start, language);
+                        const word = item.ellipsis?.text ?? transformCase(item.node.data.slice(piece.start, piece.end), style, pathOf(parent), piece.start === item.start, language);
                         // Where Blink hyphenated, the piece draws its hyphenation character after the word, and the text it stands for is a soft hyphen, so a reader's extraction rejoins the word (PDF 2.0 §14.8.2.2.3).
                         const hyphen = piece.hyphen ? hyphenateCharacterOf(parent) : '';
                         const text = hyphen.length === 1 ? word + '\u00AD' : word + hyphen;

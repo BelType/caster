@@ -31,7 +31,7 @@ import { assignHeaders, scopeNameOf } from './tableHeaders.ts';
 import { buildTableModel, isRepeated, regularityOf, TABLE_FRAGMENT_ATTRIBUTE } from './tableModel.ts';
 import { parseCssColor } from '../vectors/vector.ts';
 import { alphaField, domPathOf, pageRectOf } from '../measure/textMeasure.ts';
-import { hiddenLine, lineWindows } from '../measure/conservation.ts';
+import { hiddenLine, isSkipped, lineWindows } from '../measure/conservation.ts';
 import { UnknownElementError, CasterError } from '../errors.ts';
 
 import type { PaintRequest } from '../measure/textMeasure.ts';
@@ -1121,7 +1121,7 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
      */
     const visit = (element: Element, parent: StructureNode) => {
         // An element that is not displayed is on no page (*a box Cicero kept and did not display is on no page*, S67), so it has no place in the tree and nothing under it does. It was never asked before because nothing presented one inside content: since Cicero's *every branch gets a place* (2026-09-21) a box outside a fragment's interval is kept in the clone with the word `away` (`display: none`, an inline style until 2026-10-11), its text emptied, so that the author's structural selectors hold on every page — and visited, a kept anchor refused the export as a link with no rectangles and a kept heading as one that painted no text. Engine-blind on purpose: an author's own `display: none` box is no more on a page than the engine's.
-        if (getComputedStyle(element).display === 'none') return;
+        if (getComputedStyle(element).display === 'none' || isSkipped(element)) return;
         // R4: a continuation is the tail of a block that is already in the tree. It introduces no node; it takes its twin's, so its words are measured and their marked content belongs to the element the author wrote.
         const twin = options.twinOf?.(element) ?? null;
         if (twin) {
@@ -1557,7 +1557,7 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
             throw new CasterError(`caster: <${tag.toLowerCase()}> at ${domPathOf(element, container)} is outside a <dl>`, { element: domPathOf(element, container) });
         }
 
-        // A disclosure widget groups blocks; its summary is the one that is always visible, and a `P` is what it reads as. Whether the engine painted the closed state is the engine's business — the walk tags what is in the DOM and the measurement finds no rectangle for what is not painted, which is the pruning rule everything else relies on.
+        // A disclosure widget groups blocks; its summary is the one that is always visible, and a `P` is what it reads as. What a closed one holds beside it the browser skips, and so does the walk (`isSkipped`).
         if (tag === 'DETAILS') {
             const self = noteLang(element, node('Div', parent, langAttrs(element)));
             visitGrouped(element, self);
@@ -1755,7 +1755,7 @@ function decoratedElements(container: HTMLElement): HTMLElement[] {
         const style = getComputedStyle(element);
         if (style.display === 'none' || style.visibility === 'hidden')
             return;
-        if (paintsDecoration(style))
+        if (paintsDecoration(style) && !isSkipped(element))
             out.push(element);
     };
     consider(container);

@@ -692,6 +692,10 @@ Egildo's rulings of 2026-12-16 on [caster#23](https://codeberg.org/BelType/caste
 
 **Direction.** The shaper gives a string one direction, so a word that mixes right-to-left letters with digits or left-to-right letters is refused (specs/003-painted-as-shown). HTML asks it of the string that is shaped, because a word divided by face already prints right. A drawing asks it of the word as written: there the word is cut where the browser's reordering jumps, and each piece alone would pass.
 
+**S114, amended 2026-12-29: what the browser skips.** The content of a closed `<details>` and of `content-visibility: hidden` has rectangles when it is asked for them, is `visibility: visible`, and is not painted. `isSkipped` (`src/measure/conservation.ts`) is the one answer, asked by the walk, the painted boxes, the words and the census. An author who shows `::details-content` has it printed.
+
+**S114, amended 2026-12-29: the ellipsis.** Blink draws it in no node and answers a hidden letter's rectangle as if it were shown, so `src/measure/ellipsis.ts` works the cut out from the rectangles: on a line that passes the content box, the letters stay that leave room for the ellipsis, the first one always. Chromium's own print of the same pages is the test's reference. The hidden letters are left out of the file, unlike those of a line a box only clips: there the letter at the edge is half shown, here the "…" stands for them. What is not drawn is named, never silent.
+
 **What stays open.** A link hidden in part keeps its rectangles over the hidden lines. A box that contains only by its transform is asked for the clip of the ink and not for the hiding of words. Letters written against a box taller than the page are refused, because Cicero spreads them over pages. An item with `list-style-type: none` in a list that has markers still gets one: the marker follows the list's style.
 
 ## Faded and cut things (2026-12-27)
