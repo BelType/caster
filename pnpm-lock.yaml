@@ -13,8 +13,8 @@ importers:
         version: 0.1.3
     devDependencies:
       '@beltype/cicero':
-        specifier: 0.1.17
-        version: 0.1.17
+        specifier: 0.1.18
+        version: 0.1.18
       '@beltype/specimens':
         specifier: 0.1.2
         version: 0.1.2
@@ -57,12 +57,8 @@ importers:
 
 packages:
 
-  '@beltype/cicero@0.1.17':
-    resolution: {integrity: sha512-HVXi2EjHWDCTSfLsi7D5n2VviyaH6BjKvjgpe57FbjlBB897diaGR857i+JT3N4y762WDQR+fdclJpzfmK7aWg==}
-    engines: {node: '>=22'}
-
-  '@beltype/common@0.1.2':
-    resolution: {integrity: sha512-F/2kwZq4kd17TFMQCdl2El4k5QPnrghFwy8dJCUgVQLDr6Z0VkuZICslfnz2ZthMhBHqbaZFYIrSkG142V7PVw==}
+  '@beltype/cicero@0.1.18':
+    resolution: {integrity: sha512-Aye7sULYrhpycS045dgW64DRJ+xWlFcaTO7zICezr8AOOTYBajNIO4YzwsnJHijd6+vwvu81MUS+SRdZeXfc9w==}
     engines: {node: '>=22'}
 
   '@beltype/common@0.1.3':
@@ -1031,13 +1027,11 @@ packages:
 
 snapshots:
 
-  '@beltype/cicero@0.1.17':
+  '@beltype/cicero@0.1.18':
     dependencies:
-      '@beltype/common': 0.1.2
+      '@beltype/common': 0.1.3
       css-tree: 3.2.1
       pdfjs-dist: 6.2.108
-
-  '@beltype/common@0.1.2': {}
 
   '@beltype/common@0.1.3': {}
 
