@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.17 — 2026-12-29
 
 **Some documents that printed until now are refused by name**: a counter in Hebrew, Armenian, Chinese, Korean or Ethiopic numerals or in a style the author declares, which printed decimal; a word that mixes right-to-left letters with digits or left-to-right letters; a word the cut leaves on no page. Each printed something else than the page shows.
 
@@ -45,6 +45,7 @@
 - Two documents of the corpus are recorded again, and their pages have the same pixels as before. In `vector-roads` the faded box is a `fade` pair over the page instead of a group of its own; in `cast-divided-row`, where Cicero hides a row of the table, each vertical line is drawn in one piece and not in two that met at the hidden row.
 - **The display list takes a `fade` pair**, everything up to its end composited as one isolated group at an opacity, and `clips` on an image item. Both writers write them. The list keeps version 8 (DESIGN.md S113).
 - **forme reads what Chromium builds** (specs/004-list-contract). A drawing 500 groups deep and a picture whose description holds half an emoji were refused under `writer: 'forme'`; both print. An appended document keeps its elements' `/Ref` and associated files, and two forms that use one resource name each keep their own. forme's changelog has the rest.
+- `vendor/` holds forme 0.2.0, bundled from its tag. Development pin: Cicero 0.1.18.
 
 ## 0.2.16 — 2026-12-21
 

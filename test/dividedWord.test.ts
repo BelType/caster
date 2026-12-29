@@ -92,6 +92,6 @@ test('a picture alone between two pages of lines is accepted, and a line taken o
   }
 });
 
-test('a picture taller than the page between two lines, through Cicero', { todo: 'next Cicero' }, async () => {
+test('a picture taller than the page between two lines, through Cicero', async () => {
   assert.deepEqual(await printed(`<p>t1<br><img src="${PIXEL}" width="10" height="400" alt=""><br>t2</p>`), ['t1', 't2']);
 });

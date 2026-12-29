@@ -103,7 +103,7 @@ test('a hidden heading has no bookmark, a hidden link no annotation, and a link 
   assert.deepEqual(failures(printed, 'ua2'), []);
 });
 
-test('a box that hides its overflow and is cut over two pages hides only what it hides', { todo: 'next Cicero' }, async () => {
+test('a box that hides its overflow and is cut over two pages hides only what it hides', async () => {
   const printed = await cutAndPrint(`<div style="overflow: hidden; height: 300px">${paragraphs(25)}</div>`, SMALL_PAGE);
   assert.equal(inFile(printed), Array.from({ length: 15 }, (_, i) => `t${i + 1}`).join(' '));
 });

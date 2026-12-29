@@ -42,14 +42,14 @@ const SLICED: [string, string, string[]][] = [
   ['holding a link', `<p>before ${tall('<a href="https://example.org/">inside</a>')} after</p>`, ['before', 'inside', 'after']],
   ['after a list marker', `<ul><li>a ${tall(words(14).join('<br>'), '')} b</li></ul>`, [...words(14), 'a', 'b(?![a-z])']],
 ];
-for (const [name, body, expected] of SLICED) test(`a sliced inline-block in a line, ${name}, prints every word once`, { todo: name.includes('glued') ? 'Cicero cuts the letters glued to a box taller than the page, so the print is refused' : 'next Cicero' }, async () => {
+for (const [name, body, expected] of SLICED) test(`a sliced inline-block in a line, ${name}, prints every word once`, name.includes('glued') ? { todo: 'Cicero cuts the letters glued to a box taller than the page, so the print is refused' } : {}, async () => {
   once(await cutAndPrint(body, SMALL_PAGE), expected);
 });
 
 for (const [name, spoil, sentence] of [
   ['a word changed in the last slice', 'const s = slices.at(-1); text(s, "t3").data = "zz"', /holds a box cut by the page edge, and a later part of it has "zz" where the box has "t3"\./],
   ['a word taken out of every slice', 'for (const s of slices) text(s, "t3").data = ""', /holds a box cut by the page edge, and a later part of it has "t4" where the box has "t3"\./],
-] as const) test(`a slice that does not hold the box's words is refused: ${name}`, { todo: 'next Cicero' }, async () => {
+] as const) test(`a slice that does not hold the box's words is refused: ${name}`, async () => {
   const printed = await cutAndPrint(`<p>before ${tall(words(14).join('<br>'), '')} after</p>`, SMALL_PAGE, {}, `{
     const slices = [...document.querySelector('beltype-root').querySelectorAll('[data-beltype~="shell"]')];
     const text = (slice, word) => [...slice.querySelectorAll('*')].flatMap((e) => [...e.childNodes]).concat(...slice.childNodes).find((n) => n.nodeType === 3 && n.data === word);
@@ -58,7 +58,7 @@ for (const [name, spoil, sentence] of [
   assert.match(printed.refused ?? 'printed', sentence);
 });
 
-test('a floated picture taller than the page stands in the wrapper from its first page, and prints whole', { todo: 'next Cicero' }, async () => {
+test('a floated picture taller than the page stands in the wrapper from its first page, and prints whole', async () => {
   const red = new Uint8Array(60 * 400 * 3);
   for (let i = 0; i < red.length; i += 3) red[i] = 255;
   const picture = `data:image/png;base64,${Buffer.from(encode({ width: 60, height: 400, data: red, channels: 3 })).toString('base64')}`;
@@ -97,7 +97,7 @@ test('an authored ::first-letter inside an <i> is coloured, on the page the para
   assert.deepEqual(red, [true, false]);
 });
 
-for (const [name, open, close] of [['<i>', '<p><i>', '</i></p>'], ['<a>', '<p><a href="https://example.org/">', '</a></p>']] as const) test(`a picture between words in an ${name}, over two pages, prints`, { todo: 'next Cicero' }, async () => {
+for (const [name, open, close] of [['<i>', '<p><i>', '</i></p>'], ['<a>', '<p><a href="https://example.org/">', '</a></p>']] as const) test(`a picture between words in an ${name}, over two pages, prints`, async () => {
   const dot = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
   once(await cutAndPrint(`${open}t1 <img src="${dot}" alt="dot" height="400" width="20"> t3${close}`, SMALL_PAGE), ['t1', 't3']);
 });

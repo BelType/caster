@@ -158,7 +158,7 @@ test('a nested list cut by the page goes on with the right numbers', async () =>
   assert.deepEqual(pages[1]!.slice(0, 2), ['2.4 p2 b4', '2.5 p2 b5']);
 });
 
-test('the outer item after a cut nested list keeps its number', { todo: 'next Cicero' }, async () => {
+test('the outer item after a cut nested list keeps its number', async () => {
   const pages = await pageLines(`${'<p>x</p>'.repeat(5)}<ol><li>a</li><li>b<ol>${lines(5, 'b')}</ol></li><li>c</li></ol>`, NUMBERED);
   assert.deepEqual(pages[1], ['2.4 p2 b4', '2.5 p2 b5', '3 p2 c']);
 });

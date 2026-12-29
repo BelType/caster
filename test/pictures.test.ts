@@ -93,7 +93,7 @@ test('a picture taller than the page is cut at the foot and its rest is on the n
   assert.equal(found.small!.bbox![3]! - found.small!.bbox![1]!, 30);
 });
 
-test('a floated picture that crosses a foot keeps its size and stays in the page area', { todo: 'next Cicero' }, async () => {
+test('a floated picture that crosses a foot keeps its size and stays in the page area', async () => {
   const lines = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => `<p>Line ${from + i}.</p>`).join('');
   const printed = await cutAndPrint(`${lines(0, 8)}<img alt="float" src="/fixtures/images/tile.png" style="float:left;width:60px;height:80px">${lines(8, 13)}`, SMALL_PAGE);
   assert.equal(printed.refused, undefined);
