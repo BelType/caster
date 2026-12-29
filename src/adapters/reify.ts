@@ -27,7 +27,7 @@ import { GENERATED_ATTRIBUTE } from '@beltype/common/data-beltype';
 import { CasterError } from '../errors.ts';
 import { stylesMention } from '../colour/colorHints.ts';
 import { paintsDecoration } from '../vectors/cssBoxes.ts';
-import { ASCENT_ATTRIBUTE, DISCLOSURE_MARKERS, SHAPE_ATTRIBUTE, SHAPE_MARKERS, markerBox } from '../vectors/listMarkers.ts';
+import { ASCENT_ATTRIBUTE, DISCLOSURE_MARKERS, SHAPE_ATTRIBUTE, SHAPE_MARKERS, markerBox, markerClip } from '../vectors/listMarkers.ts';
 import { BASIC_QUOTES, QUOTE_MARKS } from './quoteMarks.ts';
 import { ALGORITHMIC, declaredStyles, spellCounter, type DeclaredStyles } from './counterStyles.ts';
 
@@ -426,6 +426,10 @@ function shapeMarkerSpan(view: Window, item: HTMLElement, style: CSSStyleDeclara
   span.setAttribute(GENERATED_ATTRIBUTE, 'marker');
   span.setAttribute(SHAPE_ATTRIBUTE, listStyle);
   span.setAttribute(ASCENT_ATTRIBUTE, String(ascent));
+  // The browser's own print shows the shape too; Caster leaves this box out of the boxes it paints and draws the shape itself.
+  span.style.setProperty('background-color', 'currentcolor');
+  span.style.setProperty('print-color-adjust', 'exact');
+  span.style.setProperty('clip-path', markerClip(listStyle, ascent, Number.parseFloat(markerStyle.fontSize), style.direction));
   // `unicode-bidi: isolate`, the UA's own for `::marker`: an empty inline in a right-to-left item opening with left-to-right text was reordered after that text, to its left, where an isolate stands at the line's start as the marker does.
   span.style.setProperty('unicode-bidi', 'isolate');
   const inset = style.listStylePosition === 'inside' ? 0 : outsideInset(style);
@@ -433,7 +437,7 @@ function shapeMarkerSpan(view: Window, item: HTMLElement, style: CSSStyleDeclara
   span.style.setProperty('margin-inline-end', `${marginEnd + inset}px`);
   span.style.setProperty('padding-inline-end', `${width}px`);
   // The lead is an offset and not a margin: an absolutely positioned box's margin collapses with nothing, so it never adjoins a break. Cicero gives the box a page resumes at and its first child `margin-top: 0 !important` (`adjoin`, css-break-3 §5.2), and this span is that first child, so it rose by its lead at a page's top (1 px on the cast fixture's loose item that opens page 4, 2026-10-29). Written `!important` on the element, it outranks any sheet's important rule, a cascade layer's included.
-  if (hangs) { span.style.setProperty('position', 'absolute'); span.style.setProperty('margin-top', `${lead}px`, 'important'); }
+  if (hangs) { span.style.setProperty('position', 'absolute'); span.style.setProperty('block-size', `${ascent}px`); span.style.setProperty('margin-top', `${lead}px`, 'important'); }
   out.markers.push({ li: item, text: '', source: 'counter' });
   return span;
 }

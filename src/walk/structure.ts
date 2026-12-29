@@ -1821,8 +1821,8 @@ function decoratedElements(container: HTMLElement): HTMLElement[] {
             return;
         if (element.tagName === 'HR' && !hasDrawnBorder(getComputedStyle(element)))
             return; // a solid rule is painted as its own rectangle by the HR branch above; see this function's note
-        if (!(element instanceof HTMLElement))
-            return;
+        if (!(element instanceof HTMLElement) || element.hasAttribute(SHAPE_ATTRIBUTE))
+            return; // a shape marker's paint is for the browser's own print; `collectListMarkers` draws it here
         const style = getComputedStyle(element);
         if (style.display === 'none' || style.visibility === 'hidden')
             return;
