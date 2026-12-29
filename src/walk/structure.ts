@@ -1721,34 +1721,34 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
         for (const heading of seen) list.push(heading);
     }
     /** What the walk reads of an element's place among its siblings: an engine's own marks have none, but for a wrapper round one box. */
-    const placed = (parent: Element) => [...parent.children].map((el) => (options.transparentOf?.(el) && el.children.length === 1 ? el.children[0]! : el)).filter((el) => !options.transparentOf?.(el));
+    const unwrapped = (el: Element) => (options.transparentOf?.(el) && el.children.length === 1 ? el.children[0]! : el);
+    const placed = (parent: Element) => [...parent.children].map(unwrapped).filter((el) => !options.transparentOf?.(el));
+    /** The run's paragraph of each child of a box with several, asked once for the whole box. */
+    const runPaths = new Map<Node, string>();
     /**
-     * The paragraph of the run that holds `child`: the one after the nearest block before it. In a continuation that block is known by its twin, or by its place where the engine kept it undisplayed.
+     * Notes, for each child of `parent`, the paragraph of the run it stands in: the one after the nearest block before it. In a continuation that block is known by its twin, or by its place where the engine kept it undisplayed.
      *
      * shortcut: an engine that drops the blocks a page consumed, as Paged.js does, leaves a run with no block before it to the block after it, or to the last run; a run of three pages between two blocks would be read as the last. Record the consumed blocks in its adapter if a document needs it.
      */
-    const runAt = (runs: { after: Element|null; path: string; }[], child: Node): string => {
-        const parent = child.parentElement as Element;
+    const noteRuns = (parent: Element, runs: { after: Element|null; path: string; }[]) => {
         const twin = options.twinOf?.(parent);
-        if (!twin) {
-            for (let before = child.previousSibling; before; before = before.previousSibling) {
-                const run = runs.find(({ after }) => after === before);
-                if (run) return run.path;
-            }
-            return runs[0]!.path;
+        const here = twin ? placed(parent) : [];
+        const there = twin ? placed(twin) : [];
+        const kept = here.length === there.length;
+        const sources = new Map(here.map((el, i) => [el, options.twinOf?.(el) ?? (kept ? there[i] : undefined)]));
+        const pathAfter = new Map(runs.map(({ after, path }) => [after, path]));
+        let path = runs[0]!.path;
+        if (!kept) {
+            const next = [...sources.values()].find((source) => source && dividesFlow(source));
+            const before = runs.filter(({ after }) => !next || !after || after.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING);
+            path = before[before.length - 1]?.path ?? path;
         }
-        const here = placed(parent);
-        const there = placed(twin);
-        const sourceOf = (el: Element) => options.twinOf?.(el) ?? (here.length === there.length ? there[here.indexOf(el)] : undefined);
-        const before = here.filter((el) => child.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING).map(sourceOf);
-        for (const source of before.reverse()) {
-            const run = source && runs.find(({ after }) => after === source);
-            if (run) return run.path;
+        for (const child of parent.childNodes) {
+            const element = child instanceof Element ? unwrapped(child) : null;
+            const source = element && twin ? sources.get(element) : element;
+            path = (source && pathAfter.get(source)) ?? path;
+            runPaths.set(child, path);
         }
-        if (here.length === there.length) return runs[0]!.path;
-        const next = here.filter((el) => child.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING).map(sourceOf).find((source) => source && dividesFlow(source));
-        const at = next ? runs.findIndex(({ after }) => after && (after === next || next.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING)) : -1;
-        return runs[at < 0 ? runs.length - 1 : Math.max(at - 1, 0)]!.path;
     };
     /**
      * The owner key of text found directly inside `parent`: the nearest registered owner at or above it, and of a box with several anonymous paragraphs the one the text stands in.
@@ -1761,7 +1761,10 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
         let from: Node|null = text ?? null;
         for (; node && node !== container.parentElement; from = node, node = node.parentElement) {
             const runs = from && runsByElement.get(node);
-            if (runs) return runAt(runs, from as Node);
+            if (runs) {
+                if (!runPaths.has(from as Node)) noteRuns(node, runs);
+                return runPaths.get(from as Node) as string;
+            }
             const owner = ownerByElement.get(node);
             if (owner !== undefined)
                 return owner;

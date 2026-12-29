@@ -745,7 +745,7 @@ function stretches(p: HTMLElement, words: RawSegment[], apart: Set<Element>, pat
         const here = own.get(node);
         if (!here) continue;
         own.delete(node);
-        for (const element of passed) divider = dividerOf(element, node) ?? divider;
+        for (let i = passed.length - 1, found = null; i >= 0 && !found; i--) divider = (found = dividerOf(passed[i]!, node)) ?? divider;
         const next = pathOf(node as Text);
         if (divider && (passed.length > 0 || next !== path)) {
             const last = out[out.length - 1]!;
@@ -756,7 +756,8 @@ function stretches(p: HTMLElement, words: RawSegment[], apart: Set<Element>, pat
         }
         passed = [];
         path = next;
-        out[out.length - 1]!.words.push(...here);
+        // One by one: a long text's words outnumber the call arguments the engine's stack holds.
+        for (const word of here) out[out.length - 1]!.words.push(word);
     }
     return out;
 }
