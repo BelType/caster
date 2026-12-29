@@ -4,6 +4,10 @@
 
 - **A closed `<details>` prints its summary and nothing else.** One with a paragraph inside was refused; one with a picture, a painted box, a table or bare words printed them over the text that follows, and said nothing. The same holds for `content-visibility: hidden`: what the browser skips is on no page (DESIGN.md S114, amended 2026-12-29).
 - **`text-overflow: ellipsis` draws its ellipsis**, where Chromium draws it and in the box's own font. The line was cut at the edge of its box and nothing said so. The letters the ellipsis hides are not in the file, so a copied or spoken line ends with "…" too.
+- **Words beside blocks are read where they stand.** In `<div><p>one</p>two<p>three</p>four</div>` a screen reader, and a copy, gave "two four one three": all the bare words of a box came before its blocks. Each stretch of them is now a paragraph of its own, in a `<div>`, a `<details>`, a list item, a table cell, and over a page's cut. The page looks as it did (DESIGN.md S64, amended 2026-12-29).
+- **A table cell that holds words beside a block prints.** It was refused.
+- **A `<summary>` has its triangle**, open or closed, of Chromium's own shape, size and place. Its room was there and nothing was drawn in it. It is painted and not read. A `<summary>` with `list-style-type: disc`, `circle` or `square` lost its bullet in the same way.
+- **A bullet in a turned or scaled box has its right size and height.** Both were read from the turned rectangle.
 - **An ellipsis this printer does not draw is named** in the report's `deferred`: a line from right to left or down the page, a line whose end is a picture or an `inline-block`, and `-webkit-line-clamp`.
 
 ## 0.2.17 — 2026-12-29

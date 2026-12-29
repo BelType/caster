@@ -315,3 +315,14 @@ export function assertGeneratedConserved(strip: PageStrip) {
   const shown = lost.slice(0, 5).map(({ element, page, pseudo, content }) => `page ${page + 1}, ${domPathOf(element, strip.strip)}${pseudo}: ${content.length > 64 ? `${content.slice(0, 64)}…` : content}`);
   throw new CasterError(`caster: ${lost.length} generated text${lost.length === 1 ? '' : 's'} (\`::before\` or \`::after\` content) show${lost.length === 1 ? 's' : ''} on a page and no element carries ${lost.length === 1 ? 'it' : 'them'}, so the file would print the page without the words the screen shows — a number a \`target-counter()\` delivers, or a label. Reification makes such text real before the print, and these were not made real (DESIGN.md S49, S79). The first: ${shown.join('; ')}${lost.length > shown.length ? `; and ${lost.length - shown.length} more` : ''}`, { element: domPathOf(lost[0].element, strip.strip) });
 }
+/** Whether the element takes part in block layout, as the engine computed it. */
+export function isBlockLevel(element: Element): boolean {
+    const display = getComputedStyle(element).display;
+    return display !== 'none' && display !== 'contents' && !display.startsWith('inline');
+}
+/** Whether a block divides the words around it into two anonymous boxes (CSS 2.1 §9.2.1.1): it is laid out as a block and stands in the flow. */
+export function dividesFlow(element: Element): boolean {
+    if (!isBlockLevel(element)) return false;
+    const { float, position } = getComputedStyle(element);
+    return float === 'none' && position !== 'absolute' && position !== 'fixed';
+}

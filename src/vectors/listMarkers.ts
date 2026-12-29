@@ -17,6 +17,7 @@ import { toPdfMatrix } from '../coordinates/ctm.ts';
 import { roundedRectPath, transformPath } from './pathData.ts';
 import { emptyNodeCommon, pageOfElement, parseCssColor, placeBox } from './vector.ts';
 import type { VectorPathNode } from './vector.ts';
+import type { Path } from '../displayList.ts';
 
 import type { ChainContext } from '../coordinates/ctm.ts';
 import type { VectorRequest } from './vector.ts';
@@ -31,6 +32,19 @@ export const ASCENT_ATTRIBUTE = 'data-caster-ascent';
 /** The `list-style-type` values Blink paints as shapes. */
 export const SHAPE_MARKERS = (['disc', 'circle', 'square'] as readonly string[]);
 
+/** The `list-style-type` values of a `<summary>`, which Blink paints as a triangle: down where the box is open, towards the line's end where it is closed. */
+export const DISCLOSURE_MARKERS = (['disclosure-open', 'disclosure-closed'] as readonly string[]);
+
+/** The triangle's side, `DisclosureSymbolSize` in Blink's `list_marker.cc`, kept in sixty-fourths of a pixel as Blink keeps a length. */
+const disclosureSize = (fontPx: number): number => Math.floor(fontPx * 0.66 * 64) / 64;
+
+/** The triangle's corners in a unit box, from `GetDisclosurePathPoints` in Blink's `text_fragment_painter.cc`. */
+const DISCLOSURE_POINTS: Record<'left'|'right'|'down', [number, number][]> = {
+  left: [[1, 0], [0.14, 0.5], [1, 1]],
+  right: [[0, 0], [0.86, 0.5], [0, 1]],
+  down: [[0, 0.07], [0.5, 0.93], [1, 0.07]],
+};
+
 /** `kCMarkerPaddingPx` in Blink's `list_marker.cc`. */
 const MARKER_PADDING_PX = 7;
 
@@ -38,7 +52,7 @@ const MARKER_PADDING_PX = 7;
 export type ShapeMarker = {
   /** The reified marker span, or a twin of it when the engine rendered the original nowhere. */
   element: HTMLElement;
-  /** The `Lbl` the marker belongs to, by structure path. */
+  /** The `Lbl` the marker belongs to, by structure path, or the artifact a summary's triangle is. */
   owner: string;
   domPath: string;
 };
@@ -64,8 +78,16 @@ export function bulletOf(ascent: number): { offset: number; size: number; top: n
  * @param ascent - Blink's rounded ascent.
  * @param inside - `list-style-position: inside`.
  * @param fontPx - The marker's computed font size in CSS pixels.
+ * @param shape - The marker's `list-style-type`.
  */
-export function markerBox(ascent: number, inside: boolean, fontPx: number): { width: number; marginStart: number; marginEnd: number; } {
+export function markerBox(ascent: number, inside: boolean, fontPx: number, shape: string = 'disc'): { width: number; marginStart: number; marginEnd: number; } {
+  if (DISCLOSURE_MARKERS.includes(shape)) {
+    const side = disclosureSize(fontPx);
+    // `kClosureMarkerMarginEm`, and the triangle fills its box.
+    return inside
+      ? { width: side, marginStart: 0, marginEnd: 0.4 * fontPx }
+      : { width: side, marginStart: -(side + MARKER_PADDING_PX + 1), marginEnd: MARKER_PADDING_PX + 1 };
+  }
   const { offset, size } = bulletOf(ascent);
   const width = size + 2;
   return inside
@@ -89,19 +111,25 @@ export function collectListMarkers(markers: ShapeMarker[], { order, chains, cont
     const ascent = Number(element.getAttribute(ASCENT_ATTRIBUTE));
     const shape = element.getAttribute(SHAPE_ATTRIBUTE);
     if (!Number.isFinite(ascent) || !shape) throw new CasterError(`caster: the list marker at ${marker.domPath} carries no ${ASCENT_ATTRIBUTE}, so Blink's bullet cannot be placed`);
-    const { size, top } = bulletOf(ascent);
-    if (size <= 0) continue;
     const style = getComputedStyle(element);
+    const triangle = DISCLOSURE_MARKERS.includes(shape);
+    const side = disclosureSize(Number.parseFloat(style.fontSize));
+    const { size, top } = triangle ? { size: side, top: ascent - side } : bulletOf(ascent);
+    if (size <= 0) continue;
     // `visibility` inherits into the span as it does into the native `::marker`, so a hidden list whose paragraphs are shown paints no bullet, and the span keeps the box the hidden marker keeps.
     if (style.visibility !== 'visible') continue;
     const box = element.getBoundingClientRect();
-    const bullet: DOMRectReadOnly = ({ left: box.left + 1, top: box.top + top, width: size, height: size } as any);
+    const bullet: DOMRectReadOnly = ({ left: box.left + (triangle ? 0 : 1), top: box.top + top, width: size, height: size } as any);
     const page = pageOfElement(element, chains);
     const placement = placeBox(bullet, containerRect, page);
     // A disc and a circle are the ellipse inscribed in the bullet; a square is its own rectangle.
     const radius = shape === 'square' ? 0 : size / 2;
     const radii = ([[radius, radius], [radius, radius], [radius, radius], [radius, radius]] as [[number, number], [number, number], [number, number], [number, number]]);
-    const path = transformPath(roundedRectPath(placement.box, radii), placement.toPage);
+    const points = DISCLOSURE_POINTS[shape === 'disclosure-open' ? 'down' : style.direction === 'rtl' ? 'left' : 'right'];
+    const outline: Path = triangle
+      ? [...points.map(([x, y], i): Path[number] => ({ op: i === 0 ? 'm' : 'l', to: [placement.box.x + x * placement.box.w, placement.box.y + y * placement.box.h] })), { op: 'h' }]
+      : roundedRectPath(placement.box, radii);
+    const path = transformPath(outline, placement.toPage);
     const colour = parseCssColor(style.color);
     const chain = chains.chainOf(element);
     const cm = chain ? toPdfMatrix(chain.matrix, pageGeometryFor(placement.page)) : null;

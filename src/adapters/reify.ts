@@ -27,7 +27,7 @@ import { GENERATED_ATTRIBUTE } from '@beltype/common/data-beltype';
 import { CasterError } from '../errors.ts';
 import { stylesMention } from '../colour/colorHints.ts';
 import { paintsDecoration } from '../vectors/cssBoxes.ts';
-import { ASCENT_ATTRIBUTE, SHAPE_ATTRIBUTE, SHAPE_MARKERS, markerBox } from '../vectors/listMarkers.ts';
+import { ASCENT_ATTRIBUTE, DISCLOSURE_MARKERS, SHAPE_ATTRIBUTE, SHAPE_MARKERS, markerBox } from '../vectors/listMarkers.ts';
 import { BASIC_QUOTES, QUOTE_MARKS } from './quoteMarks.ts';
 import { ALGORITHMIC, declaredStyles, spellCounter, type DeclaredStyles } from './counterStyles.ts';
 
@@ -362,7 +362,7 @@ function markerSpan(view: Window, item: HTMLElement, style: CSSStyleDeclaration,
     source = 'counter';
     // `list-style-image` is the marker the browser draws where it is set, and this printer places no image there: a disc in its place would be a page that still looks deliberate.
     if (style.listStyleImage !== 'none') throw new CasterError(`caster: list-style-image on ${domPathish(item)} is not one this printer can express. A list-style-type is, or a ::marker content string; the image would be printed as a ${listStyle} the page does not show.`, { element: domPathish(item) });
-    if (SHAPE_MARKERS.includes(listStyle)) return shapeMarkerSpan(view, item, style, listStyle, hangs, out);
+    if (SHAPE_MARKERS.includes(listStyle) || (item.tagName === 'SUMMARY' && DISCLOSURE_MARKERS.includes(listStyle))) return shapeMarkerSpan(view, item, style, listStyle, hangs, out);
     try {
       text = counterText(listStyle, ordinal, declared, domPathish(item));
     } catch (error) {
@@ -400,7 +400,7 @@ function markerSpan(view: Window, item: HTMLElement, style: CSSStyleDeclaration,
  * The native marker goes with `display: block` like every marker, and `list-style-type` stays for `/ListNumbering`. The ascent is measured by the browser, because Blink rounds it and a rounding this module would have to copy is a second reading of the font's metrics: a probe sits at the start of the item and the content area's top is the baseline less the ascent, whatever the line height. The box takes the marker's own font and colour, so the measurement is the marker's and not the item's. The span is left empty, so the walk gives the item a `Lbl` and no text, and the vector pass draws the shape.
  *
  * @param style - The item's own computed style.
- * @param listStyle - `disc`, `circle` or `square`.
+ * @param listStyle - `disc`, `circle` or `square`, or a summary's `disclosure-open` or `disclosure-closed`.
  * @param hangs - The item opens with a block, so the box is taken out of the flow ({@link opensWithBlock}).
  */
 function shapeMarkerSpan(view: Window, item: HTMLElement, style: CSSStyleDeclaration, listStyle: string, hangs: boolean, out: Reification): HTMLElement|null {
@@ -413,12 +413,13 @@ function shapeMarkerSpan(view: Window, item: HTMLElement, style: CSSStyleDeclara
   probe.style.cssText = 'display: inline-block; width: 0; height: 0; vertical-align: baseline';
   host.append(probe);
   item.insertBefore(host, item.firstChild);
-  const ascent = Math.round(probe.getBoundingClientRect().top - host.getBoundingClientRect().top);
+  // Offsets are the layout's, so a turned or scaled box does not change them; the ascent is whole, so rounding both ends takes nothing from it.
+  const ascent = probe.offsetTop - host.offsetTop;
   // How far below its line's top the inline box would stand, which a box out of the flow has to be told: its static position is the line's top.
   const lead = host.getBoundingClientRect().top - item.getBoundingClientRect().top - Number.parseFloat(style.borderTopWidth) - Number.parseFloat(style.paddingTop);
   host.remove();
   if (ascent <= 0) return null;
-  const { width, marginStart, marginEnd } = markerBox(ascent, style.listStylePosition === 'inside', Number.parseFloat(markerStyle.fontSize));
+  const { width, marginStart, marginEnd } = markerBox(ascent, style.listStylePosition === 'inside', Number.parseFloat(markerStyle.fontSize), listStyle);
   const span = doc.createElement('span');
   span.className = MARKER_CLASS;
   copyMarkerPaint(span, markerStyle);
@@ -916,7 +917,7 @@ function unescapeCss(text: string): string {
  * The marker `list-style-type` and a counter would produce, for the fallback D9 names.
  *
  * @remarks
- * The numbering systems the walk's `LIST_NUMBERING` table already knows, and `none`. The three bullet shapes are not text and never reach here: `shapeMarkerSpan` draws them. An unnamed type refuses by name rather than painting nothing.
+ * The numbering systems the walk's `LIST_NUMBERING` table already knows, and `none`. The three bullet shapes and a summary's triangle are not text and never reach here: `shapeMarkerSpan` draws them. An unnamed type refuses by name rather than painting nothing.
  *
  * @throws {CasterError} A `list-style-type` outside `MATERIALISABLE`.
  */

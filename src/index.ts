@@ -403,7 +403,7 @@ export async function print(input: PrintInput, given: GivenOptions = {}): Promis
       describe: walk.describe,
       vectors: isolateBlends([...boxes.requests, ...grid.requests, ...svg.requests, ...markers.requests], { pageElementOf: strip.pageElementOf, transformOf: (chains as ChainContext).transformOf, domPathOf: (element) => domPathOf(element, container) }),
       svgTexts: svg.texts,
-      paintIndexOf: (element, kind) => (kind === 'decoration' ? order.decoration.get(element) : order.content.get(element)),
+      paintIndexOf: (element, kind) => order[kind].get(element),
       colorOf: (parent) => elementColor(parent, domPathOf(parent, container)),
       // The decorations of `vector-painting.md` (E9). Runs split on the answer, and the run is what a decoration rectangle spans; the walk up for the propagated line is `decorationOf`'s, because `text-decoration` propagates rather than inherits and a descendant's computed style says `none` while the line is plainly there.
       decorationOf: (parent) => decorationOf(parent, container) ?? undefined,
