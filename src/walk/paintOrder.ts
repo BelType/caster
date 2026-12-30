@@ -61,6 +61,8 @@ export type PaintOrder = {
   entries: PaintOrderEntry[];
   decoration: Map<Element, number>;
   content: Map<Element, number>;
+  /** For a block in the flow, the index of the last content painted with it: words that follow the block in the same box are painted after that. */
+  after: Map<Element, number>;
   contexts: StackingContextRecord[];
   /** The emitted order as element paths, `<path>#<kind>`, for the report. */
   order: string[];
@@ -136,6 +138,8 @@ export function paintOrderOf(container: HTMLElement, presented: Element[] = []):
     const top = presentedChildren(container, presented);
     const contexts: StackingContextRecord[] = [];
     let treeCounter = 0;
+    /** For each block in the flow, the element whose content is the last painted with it. */
+    const lastIn = new Map<Element, Element>();
     /**
      * Appendix E's seven steps over one stacking context, or over one hoisted element inside one.
      *
@@ -197,6 +201,7 @@ export function paintOrderOf(container: HTMLElement, presented: Element[] = []):
                 blockBackgrounds.push({ element: child, kind: 'decoration', phase: 'block-background', context: root });
                 inlines.push({ element: child, kind: 'content', phase: 'inline', context: root });
                 descend(child);
+                lastIn.set(child, inlines[inlines.length - 1]!.element);
             }
         };
         descend(root);
@@ -236,6 +241,7 @@ export function paintOrderOf(container: HTMLElement, presented: Element[] = []):
         entries,
         decoration,
         content,
+        after: new Map([...lastIn].map(([element, last]) => [element, content.get(last) as number])),
         contexts,
         order: entries.map((entry) => `${entry.path}#${entry.kind}`),
     };

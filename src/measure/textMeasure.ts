@@ -27,12 +27,14 @@ import { beginChains, invert, inverseRectOf, isIdentityMatrix } from '../coordin
 import { colorKey } from '../colour/colorHints.ts';
 import { isCssColor, parseCssColor } from '../vectors/vector.ts';
 import { clusterMetrics, splitForRaster } from './emoji.ts';
-import { above, hiddenLine, lineTop, lineWindows } from './conservation.ts';
+import { above, hiddenLine, dividesFlow, isSkipped, lineTop, lineWindows } from './conservation.ts';
+import { ellipses } from './ellipsis.ts';
 import { presentedChildren } from '../walk/paintOrder.ts';
 import { CasterError } from '../errors.ts';
 import { fontVariantTags } from './fontVariant.ts';
 
 import type { CasterErrorContext } from '../errors.ts';
+import type { Ellipsis } from './ellipsis.ts';
 import type { Coords } from '../fonts/axisMap.ts';
 import type { FaceDescriptor, FaceMatch, FaceRequest } from '../fonts/fontResolve.ts';
 import type { Matrix, PathSegment, PlacedImage } from '../images/imagePlace.ts';
@@ -114,8 +116,10 @@ export type ImageIntrinsics = {
  *
  * @remarks
  * The harness's default reproduced the `[data-block]` fixture scheme of E3 (`text-emission.md`); it is dead in Caster, where `walkStructure` always names the blocks.
+ *
+ * @param text - A word of the block's own, where the block holds several paragraphs (*the anonymous block*, S64).
  */
-export type DescribeBlock = (block: HTMLElement) => { block: string, path: string };
+export type DescribeBlock = (block: HTMLElement, text?: Text) => { block: string, path: string };
 
 /** One measured block, as the emitter orders and tags it. */
 export type MeasuredParagraph = {
@@ -287,7 +291,7 @@ export type MeasureOptions = {
   /** The variable-font instance a run is painted at, from the computed style and the face's own axes. The default is no axes at all, which is every static face and is the whole world of E3 (`text-emission.md`) and E5 (`structure-tree.md`). */
   coordsOf?: (parent: Element, face: FaceDescriptor) => Coords;
   /** The structure element that owns text appearing directly inside `parent`, as an opaque key. Runs split where it changes, so a content item never spans two owners. Default: every segment has the same, empty, owner. */
-  ownerOf?: (parent: Element) => string;
+  ownerOf?: (parent: Element, text?: Text) => string;
   /** Rectangles to measure beside the text, interleaved by DOM order. */
   paints?: PaintRequest[];
   /** Images to place beside the text, interleaved by DOM order. */
@@ -304,7 +308,7 @@ export type MeasureOptions = {
   /** E9 (`vector-painting.md`): `<text>` inside an inline `<svg>`, routed into the same run emitter. */
   svgTexts?: SvgTextRequest[];
   /** E9 (`vector-painting.md`): where an element sits in CSS painting order. `decoration` is the element's own background and borders, `content` its text and images; the two are painted in different phases of the same stacking context, which is the whole reason the CSS order is not the DOM order. */
-  paintIndexOf?: (element: Element, kind: 'decoration'|'content') => number|undefined;
+  paintIndexOf?: (element: Element, kind: 'decoration'|'content'|'after') => number|undefined;
   /** E9 (`vector-painting.md`): the `text-decoration` an element's text is painted with. Runs split on it. */
   decorationOf?: (parent: Element) => TextDecoration|undefined;
   /** *a rectangle belongs to the page its node was assigned to* (S27): which page the engine assigned a node to. A rect's page is the page of the node that owns it, and it is expressed against that page whatever viewport band it happens to fall in — because Cicero lays a straddling block's whole tail out on the page where it begins and only clips it visually, so line boxes belonging to page 3 have real rectangles inside the bands of pages 4, 5 and 6, and each continuation clone does the same again for the pages after it. Read by the rectangle's own origin, that tail was emitted on every one of those pages: the specimen's 2 521 source words printed as 7 616, page 4 alone carrying 2 611. Named by its owner instead, the tail is expressed against its own page, falls below that page's `.flow` bottom, and `clipToPage` drops it — which is what the clip of *R5's clip boundary is `.flow`, not `.content-area`* (S22) was always for and could not reach while the page was read off the rectangle. Absent, `toLocal`'s own rule answers and every earlier experiment is unchanged. */
@@ -512,6 +516,8 @@ export type RawSegment = {
   end: number;
   spaceBefore: boolean;
   spaceAfter: boolean;
+  /** Set where this is no word but the ellipsis the browser draws after the last letter that stays; `start` and `end` are the cut. */
+  ellipsis?: Ellipsis;
 };
 /** Both baseline probes' readings for one segment. */
 export type ProbeReading = {
@@ -685,7 +691,7 @@ function rawSegments(p: HTMLElement, blockSet?: Set<Element>): RawSegment[] {
         // KaTeX writes the formula twice, and only one of the two is painted (beltype#25). `<span class="katex-mathml">` holds a `<math>` for a reader that speaks MathML and the author's own TeX inside `<annotation encoding="application/x-tex">`; `<span class="katex-html">` holds the positioned spans the eye sees. KaTeX's own sheet hides the first half at `clip: rect(1px,1px,1px,1px)` with `position: absolute` and a width and height of one pixel, which is not `display: none` — so its `<math>` glyph text does produce rectangles, and a walk that measured it painted ghost glyphs in a family (`math`, from the MathML Core UA sheet) no document supplies bytes for, while the annotation's TeX source produced no rectangle at all and refused by name. The whole subtree is skipped, which is the same rule `structure.js` already applies from the other side: the `.katex` span is one `Formula` whose `/Alt` is that annotation, and the glyphs that are measured and painted are the `.katex-html` half.
         if (node.parentElement?.closest('.katex-mathml')) continue;
         // Text that is not shown is no word of the page: under `display: none` or `hidden` it has no box, and under `visibility: hidden` its box paints nothing (codeberg.org/BelType/caster issues 16 and 17). The browser answers for the whole ancestry, and a `visibility: visible` child of a hidden parent is shown again, as the census in `conservation.ts` reads it.
-        if (!node.parentElement?.checkVisibility({ visibilityProperty: true })) continue;
+        if (!node.parentElement?.checkVisibility({ visibilityProperty: true }) || isSkipped(node)) continue;
         const text = (node as Text).data;
         let last = 0;
         for (const match of text.matchAll(/\S+/g)) {
@@ -702,6 +708,66 @@ function rawSegments(p: HTMLElement, blockSet?: Set<Element>): RawSegment[] {
         item.spaceAfter = index + 1 < out.length ? out[index + 1].spaceBefore : pendingSpace;
     });
     return out;
+}
+/** The words of a block between two of the blocks it holds, and the block they come after. */
+type Stretch = { after: Element|null; words: RawSegment[] };
+/**
+ * A block's words, divided where a block with something of its own stands between them.
+ *
+ * @param apart - Every element that is painted, and read, at a place of its own.
+ * @param pathOf - The structure path of the paragraph a word belongs to.
+ */
+function stretches(p: HTMLElement, words: RawSegment[], apart: Set<Element>, pathOf: (text: Text) => string): Stretch[] {
+    if (!p.firstElementChild || words.length === 0) return [{ after: null, words }];
+    const out: Stretch[] = [{ after: null, words: [] }];
+    const own = new Map<Node, RawSegment[]>();
+    for (const word of words) {
+        const held = own.get(word.node);
+        if (held) held.push(word);
+        else own.set(word.node, [word]);
+    }
+    let passed: Element[] = [];
+    let path: string|undefined;
+    let divider: Element|null = null;
+    /** The outermost block between `element` and the box that holds `text` too, where the whole way is in the flow. */
+    const dividerOf = (element: Element, text: Node): Element|null => {
+        let found: Element|null = null;
+        for (let el: Element|null = element; el && el !== p && !el.contains(text); el = el.parentElement) {
+            const { float, position } = getComputedStyle(el);
+            if (float !== 'none' || position === 'absolute' || position === 'fixed') return null;
+            if (dividesFlow(el)) found = el;
+        }
+        return found;
+    };
+    const walker = document.createTreeWalker(p, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node && own.size > 0; node = walker.nextNode()) {
+        if (apart.has(node as Element)) passed.push(node as Element);
+        const here = own.get(node);
+        if (!here) continue;
+        own.delete(node);
+        for (let i = passed.length - 1, found = null; i >= 0 && !found; i--) divider = (found = dividerOf(passed[i]!, node)) ?? divider;
+        const next = pathOf(node as Text);
+        if (divider && (passed.length > 0 || next !== path)) {
+            const last = out[out.length - 1]!;
+            if (last.after !== divider) {
+                if (last.words.length === 0) last.after = divider;
+                else out.push({ after: divider, words: [] });
+            }
+        }
+        passed = [];
+        path = next;
+        // One by one: a long text's words outnumber the call arguments the engine's stack holds.
+        for (const word of here) out[out.length - 1]!.words.push(word);
+    }
+    return out;
+}
+/** A paragraph's text, for the report: the block's whole text, or what stands between two of its blocks. */
+function textOf(p: HTMLElement, all: Stretch[], words: RawSegment[]): string {
+    if (all.length === 1 || words.length === 0) return p.textContent ?? '';
+    const range = document.createRange();
+    range.setStart(words[0]!.node, 0);
+    range.setEndAfter(words[words.length - 1]!.node);
+    return range.toString();
 }
 /**
  * `text-transform`, applied to the string the shaper is given.
@@ -970,23 +1036,31 @@ export function pageRectOf(rect: DOMRect, containerRect: DOMRect, page: number|n
  * @remarks
  * Exported because the hint-gated box paints of E8 (`colour.md`) arrive already measured and have to carry an index on this same scale — half a step before the block they belong to — so a background is painted before the text that sits on it. A caller that hands in the same element set gets the same numbering.
  *
+ * @param texts - Text nodes that begin a paragraph after a block of the same box: each takes a place between two elements, and the elements' own numbers do not change.
  * @throws {CasterError} An element is not inside the container.
  */
-export function domOrderOf(container: HTMLElement, elements: Element[], presented: Element[] = []): Map<Element,number> {
-    const wanted = new Set(elements);
-    const order: Map<Element,number> = new Map<any, any>();
+export function domOrderOf(container: HTMLElement, elements: Element[], presented: Element[] = [], texts: Text[] = []): Map<Node,number> {
+    const wanted: Set<Node> = new Set(elements);
+    const between: Set<Node> = new Set(texts);
+    const order: Map<Node,number> = new Map<any, any>();
     let next = 0;
-    const take = (node: Element) => {
-        if (wanted.has(node))
+    let after = 0;
+    const take = (node: Node) => {
+        if (wanted.has(node)) {
             order.set(node, next++);
+            after = 0;
+        }
+        // Short of the half step a hinted paint takes before the element after it.
+        else if (between.has(node))
+            order.set(node, next - 1 + 0.4 * (1 - 1 / (++after + 1)));
     };
     take(container);
     // The top-level boxes in the order the pages show them (*the reading order after a divided table*, DESIGN.md S76).
     for (const top of presentedChildren(container, presented)) {
         take(top);
-        const walker = document.createTreeWalker(top, NodeFilter.SHOW_ELEMENT);
+        const walker = document.createTreeWalker(top, texts.length ? NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT : NodeFilter.SHOW_ELEMENT);
         for (let node = walker.nextNode(); node; node = walker.nextNode())
-            take(node as Element);
+            take(node);
     }
     for (const element of elements) {
         if (!order.has(element))
@@ -1109,13 +1183,16 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
     const ownedPage = (element: Element) => (pageIndexOf ? pageIndexOf(element) : null);
     /** The one conversion every rectangle in this pass goes through. */
     const localOf = (rect: DOMRect, page: number|null) => (page === null ? toLocal(rect) : toLocalOn(rect, page));
+    // A box's words after a block inside it are a paragraph of their own (*the anonymous block*, S64).
+    const apart: Set<Element> = new Set([...blocks, ...imageRequests.map((i) => i.element), ...svgTextRequests.map((t) => t.element), ...vectorRequests.filter((v) => !v.owner.startsWith('artifact:')).map((v) => v.element)]);
+    const stretchesOf = new Map(blocks.map((p) => [p, stretches(p, rawSegments(p, blockSet), apart, (text) => describe(p, text).path)]));
     const domIndexOf = domOrderOf(container, [
         ...blocks,
         ...paintRequests.map((p) => p.element),
         ...imageRequests.map((i) => i.element),
         ...vectorRequests.map((v) => v.element),
         ...svgTextRequests.map((t) => t.element),
-    ], options.presented);
+    ], options.presented, [...stretchesOf.values()].flat().flatMap(({ after, words }) => (after ? [words[0]!.node] : [])));
     // E10 (`coordinates-and-pages.md`): the in-page transforms come off for the whole pass. Layout is unaffected by a transform, so the document underneath is the same document; what changes is that every rectangle read from here to `chains.end()` is the untransformed geometry a CTM chain is expressed against, instead of the axis-aligned box around a rotation.
     const chains: ChainContext|null = options.chains ?? (options.pageElementOf ? beginChains(container, options.pageElementOf) : null);
     const paragraphs: MeasuredParagraph[] = [];
@@ -1133,6 +1210,23 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
     const deferred = new Map<string, DeferredRecord>();
     const note: Note = (path, feature, paintedAs) => void deferred.set(`${path}\n${feature}`, { path, feature, paintedAs });
     const noted = new Set<Element>();
+    const cutAtEllipsis = ellipses((box) => {
+        const style = getComputedStyle(box);
+        const sizePx = parseFloat(style.fontSize);
+        const spacingPx = parseFloat(style.letterSpacing) || 0;
+        const request = requestFor(box);
+        const primary = matchFace(table, familyOf(box, request), request);
+        // No face matched: the word beside the ellipsis is refused by name where it is shaped.
+        if (!primary) return { text: '…', widthPx: 0 };
+        const shape = (text: string) => shapeWord(primary.face.url, text, sizePx, featureTagsFor(style, spacingPx, { element: pathOf(box) }), languageOf(box), shaperVariations(coordsOf(box, primary.face)));
+        // Blink writes three full stops where the box's own font has no U+2026.
+        const text = shape('…').gids.includes(0) ? '...' : '…';
+        const { advances } = shape(text);
+        return { text, widthPx: (advances.reduce((a, b) => a + b, 0) / upemOf(primary.face.url)) * sizePx + advances.length * spacingPx };
+    }, (element) => {
+        const style = getComputedStyle(element);
+        return ascentPx(`${style.fontStyle} ${style.fontWeight} ${parseFloat(style.fontSize)}px ${style.fontFamily}`);
+    }, (element, feature, paintedAs) => note(pathOf(element), feature, paintedAs));
     /** One walk up to the nearest `lang` per element, not per word. */
     const languages = new Map<Element, string | undefined>();
     const windowOf = lineWindows(container);
@@ -1147,23 +1241,29 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
         return clips;
     };
     {
-        for (const p of blocks) {
-            const named = describe(p);
+        for (const p of blocks) for (const { after, words } of stretchesOf.get(p) as Stretch[]) {
+            const named = describe(p, words[0]?.node);
             const block = named.block;
             // Resolved once for the whole block (*a rectangle belongs to the page its node was assigned to*, S27). Every text node under it, every emoji cluster in it and every piece a line box was split into belongs to the page the engine assigned the block to; an inline inside it cannot be on a different page than the block that contains it.
             const blockPage = ownedPage(p);
             const paragraph = paragraphs.length;
+            const domIndex = domIndexOf.get(after ? words[0]!.node : p) as number;
+            const own = paintIndexOf(p, 'content');
+            // After the block's own words, which are painted after the box's first ones. A block painted in a later step, a faded one, moves nothing.
+            const past = after ? paintIndexOf(after, 'after') : undefined;
+            const paintIndex = own !== undefined && past !== undefined ? Math.max(own, past + 0.25) : own;
             paragraphs.push({
                 block,
                 path: named.path,
                 element: domPathOf(p, container),
-                domIndex: (domIndexOf.get(p) as number),
-                ...(paintIndexOf(p, 'content') !== undefined ? { paintIndex: paintIndexOf(p, 'content') } : {}),
-                text: p.textContent ?? '',
+                domIndex,
+                ...(paintIndex !== undefined ? { paintIndex } : {}),
+                text: textOf(p, stretchesOf.get(p) as Stretch[], words),
             });
-            for (const item of rawSegments(p, blockSet)) {
-                claimed.add(item.node);
-                const parent: Element|null = item.node.parentElement;
+            // The letters an ellipsis hides are the author's choice, as those a box clips are: their node is claimed and they are not in the file.
+            for (const { node } of words) claimed.add(node);
+            for (const item of cutAtEllipsis(words)) {
+                const parent: Element|null = item.ellipsis?.box ?? item.node.parentElement;
                 if (!parent)
                     throw new CasterError('caster: text node without a parent element');
                 const style = getComputedStyle(parent);
@@ -1171,7 +1271,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                 const sizePx = parseFloat(style.fontSize);
                 const letterSpacingPx = style.letterSpacing === 'normal' ? 0 : parseFloat(style.letterSpacing);
                 const features = featureTagsFor(style, letterSpacingPx, { element: pathOf(parent) });
-                const owner = ownerOf(parent);
+                const owner = ownerOf(item.node.parentElement as Element, item.node);
                 const declaredColor = options.colorOf?.(parent);
                 const declaredDecoration = options.decorationOf?.(parent);
                 if (!languages.has(parent)) languages.set(parent, languageOf(parent));
@@ -1183,7 +1283,7 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                     throw new CasterError(`caster: no face in ${family} matched ${JSON.stringify(request)}`);
                 const primaryCoords = coordsOf(parent, primary.face);
                 // E12A (`images.md`): a word may contain a cluster no font program can show. Without the option the word is one part and the loop below is that of E3 (`text-emission.md`) exactly; with it the word is split into the runs the shaper can carry and the clusters that become pictures, and the two are measured separately because they are measured against different things.
-                const wordText = transformCase(item.node.data.slice(item.start, item.end), style, pathOf(parent), true, language);
+                const wordText = item.ellipsis?.text ?? transformCase(item.node.data.slice(item.start, item.end), style, pathOf(parent), true, language);
                 const rasterParts = options.emoji
                     ? splitForRaster(wordText, item.start)
                     : [{ start: item.start, end: item.end, emoji: false, text: wordText }];
@@ -1216,8 +1316,8 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                             paragraph,
                             block,
                             owner,
-                            domIndex: (domIndexOf.get(p) as number),
-                            ...(paintIndexOf(p, 'content') !== undefined ? { paintIndex: paintIndexOf(p, 'content') } : {}),
+                            domIndex,
+                            ...(paintIndex !== undefined ? { paintIndex } : {}),
                             page,
                             text: part.text,
                             fontString: clusterFont,
@@ -1237,14 +1337,14 @@ export function measureText(container: HTMLElement, table: FaceDescriptor[], opt
                         });
                         continue;
                     }
-                    const rects = rectsOf(item.node, part.start, part.end);
+                    const rects = item.ellipsis ? [item.ellipsis.rect] : rectsOf(item.node, part.start, part.end);
                     if (rects.length === 0)
                         throw new CasterError(`caster: no rect for ${JSON.stringify(item.node.data.slice(part.start, part.end))}`);
                     const pieces: { start: number; end: number; rect: DOMRect; hyphen: boolean; }[] = rects.length === 1
                         ? [{ start: part.start, end: part.end, rect: rects[0], hyphen: false }]
                         : splitByRect(item.node, part.start, part.end);
                     pieces.forEach((piece, pieceIndex) => {
-                        const word = transformCase(item.node.data.slice(piece.start, piece.end), style, pathOf(parent), piece.start === item.start, language);
+                        const word = item.ellipsis?.text ?? transformCase(item.node.data.slice(piece.start, piece.end), style, pathOf(parent), piece.start === item.start, language);
                         // Where Blink hyphenated, the piece draws its hyphenation character after the word, and the text it stands for is a soft hyphen, so a reader's extraction rejoins the word (PDF 2.0 §14.8.2.2.3).
                         const hyphen = piece.hyphen ? hyphenateCharacterOf(parent) : '';
                         const text = hyphen.length === 1 ? word + '\u00AD' : word + hyphen;

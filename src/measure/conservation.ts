@@ -77,6 +77,28 @@ export function hiddenLine(window: LineWindow, rect: DOMRect, element: Element):
   return top >= window.bottom - 0.01 || rect.bottom - (top - rect.top) <= window.top + 0.01;
 }
 
+/** Whether the browser skips what this box holds: `content-visibility: hidden`, on a box that size containment applies to (CSS Containment 2 §4). */
+function skipsContent(element: Element): boolean {
+  const style = getComputedStyle(element);
+  return style.contentVisibility === 'hidden' && !/^(none|contents|inline|inline list-item|ruby.*|(inline-)?table|table-(?!caption).*)$/.test(style.display);
+}
+
+/**
+ * Whether a node stands in content the browser skips: under `content-visibility: hidden`, or in a closed `<details>` beside its summary, whose box, `::details-content`, is hidden so.
+ *
+ * @remarks
+ * The one question for the walk, the boxes, the words and the census. Skipped content has rectangles when it is asked for them, so a reader of rectangles alone would print it over what follows, and `getComputedStyle` calls it visible. `checkVisibility` knows, and is also false for `display: none` and `display: contents`, so it only says where there is nothing to look for.
+ */
+export function isSkipped(node: Node): boolean {
+  if (node.nodeType === Node.ELEMENT_NODE && (node as Element).checkVisibility()) return false;
+  for (let at = node, up = node.parentElement; up; at = up, up = up.parentElement) {
+    if (skipsContent(up)) return true;
+    if (up.localName === 'details' && !up.hasAttribute('open') && at !== up.querySelector(':scope > summary') && getComputedStyle(up, '::details-content').contentVisibility === 'hidden') return true;
+    if (up.checkVisibility()) return false;
+  }
+  return false;
+}
+
 /** The next box whose `overflow` binds this one: the parent, the containing block of an absolute box, nothing for a fixed one (CSS Overflow 3 §3). */
 export function above(element: Element): Element | null {
   const view = element.ownerDocument.defaultView ?? window;
@@ -154,7 +176,7 @@ export function renderedTextNodes(strip: PageStrip, skip?: (node: Text) => boole
     if (!parent || parent.closest('.katex-mathml, script, style, template')) continue;
     const pageElement = pageElementOf(parent);
     if (!pageElement) continue;
-    if (view.getComputedStyle(parent).visibility !== 'visible') continue;
+    if (view.getComputedStyle(parent).visibility !== 'visible' || isSkipped(text)) continue;
     const page = strip.pageElements.indexOf(pageElement);
     const clip = strip.inMargin?.(parent) || outsideFlow(parent, container, outside) ? null : clips[page] ?? null;
     // Inside a painted slice the wrapper's top is the head (*the slice wrapper's clip*, S69).
@@ -269,7 +291,7 @@ export function unmadeGeneratedText(strip: PageStrip): { element: Element; page:
   for (const element of container.querySelectorAll('*')) {
     if (element.closest('script, style, template, .katex-mathml')) continue;
     const pageElement = strip.pageElementOf(element);
-    if (!pageElement || element.getClientRects().length === 0 || view.getComputedStyle(element).visibility !== 'visible') continue;
+    if (!pageElement || element.getClientRects().length === 0 || view.getComputedStyle(element).visibility !== 'visible' || isSkipped(element) || skipsContent(element)) continue;
     for (const pseudo of (['::before', '::after'] as const)) {
       if (element.classList.contains(SUPPRESS_CLASS[pseudo === '::before' ? 'before' : 'after'])) continue;
       const content = view.getComputedStyle(element, pseudo).content;
@@ -292,4 +314,15 @@ export function assertGeneratedConserved(strip: PageStrip) {
   if (lost.length === 0) return;
   const shown = lost.slice(0, 5).map(({ element, page, pseudo, content }) => `page ${page + 1}, ${domPathOf(element, strip.strip)}${pseudo}: ${content.length > 64 ? `${content.slice(0, 64)}…` : content}`);
   throw new CasterError(`caster: ${lost.length} generated text${lost.length === 1 ? '' : 's'} (\`::before\` or \`::after\` content) show${lost.length === 1 ? 's' : ''} on a page and no element carries ${lost.length === 1 ? 'it' : 'them'}, so the file would print the page without the words the screen shows — a number a \`target-counter()\` delivers, or a label. Reification makes such text real before the print, and these were not made real (DESIGN.md S49, S79). The first: ${shown.join('; ')}${lost.length > shown.length ? `; and ${lost.length - shown.length} more` : ''}`, { element: domPathOf(lost[0].element, strip.strip) });
+}
+/** Whether the element takes part in block layout, as the engine computed it. */
+export function isBlockLevel(element: Element): boolean {
+    const display = getComputedStyle(element).display;
+    return display !== 'none' && display !== 'contents' && !display.startsWith('inline');
+}
+/** Whether a block divides the words around it into two anonymous boxes (CSS 2.1 §9.2.1.1): it is laid out as a block and stands in the flow. */
+export function dividesFlow(element: Element): boolean {
+    if (!isBlockLevel(element)) return false;
+    const { float, position } = getComputedStyle(element);
+    return float === 'none' && position !== 'absolute' && position !== 'fixed';
 }

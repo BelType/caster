@@ -31,7 +31,7 @@ import { assignHeaders, scopeNameOf } from './tableHeaders.ts';
 import { buildTableModel, isRepeated, regularityOf, TABLE_FRAGMENT_ATTRIBUTE } from './tableModel.ts';
 import { parseCssColor } from '../vectors/vector.ts';
 import { alphaField, domPathOf, pageRectOf } from '../measure/textMeasure.ts';
-import { hiddenLine, lineWindows } from '../measure/conservation.ts';
+import { hiddenLine, dividesFlow, isBlockLevel, isSkipped, lineWindows } from '../measure/conservation.ts';
 import { UnknownElementError, CasterError } from '../errors.ts';
 
 import type { PaintRequest } from '../measure/textMeasure.ts';
@@ -173,8 +173,8 @@ export type WalkResult = {
   lang: string;
   /** Content-bearing block elements in DOM order, for `measureText`. */
   blocks: HTMLElement[];
-  describe: (block: HTMLElement) => { block: string; path: string };
-  ownerOf: (parent: Element) => string;
+  describe: (block: HTMLElement, text?: Text) => { block: string; path: string };
+  ownerOf: (parent: Element, text?: Text) => string;
   paints: PaintRequest[];
   images: WalkImage[];
   artifacts: ArtifactDescriptor[];
@@ -322,11 +322,6 @@ function isLabelled(marker: Element): boolean {
     return (marker.textContent ?? '').trim() !== '' || marker.hasAttribute(SHAPE_ATTRIBUTE);
 }
 
-/** Whether the element takes part in block layout, as the engine computed it. */
-function isBlockLevel(element: Element): boolean {
-    const display = getComputedStyle(element).display;
-    return display !== 'none' && display !== 'contents' && !display.startsWith('inline');
-}
 /**
  * ARIA roles with a standard PDF structure type, honoured on every element in both modes (*the printer guesses, says so, and withdraws the claim*, S90).
  *
@@ -394,6 +389,10 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
     const nodeByPath: Map<string,StructureNode> = new Map<any, any>();
     const describeByBlock = new Map<any, any>();
     const blocks: HTMLElement[] = [];
+    /** The boxes whose own words became anonymous paragraphs. */
+    const anonymousBoxes = new Set<Element>();
+    /** The anonymous paragraphs of a box that holds words beside blocks, each with the block it comes after. */
+    const runsByElement = new Map<Element, { after: Element|null; path: string; }[]>();
     const paints: PaintRequest[] = [];
     const images: WalkImage[] = [];
     /** Every image the walk registered, by the element that carries it, so a continuation's copy can join the list under the source's own owner (*the raster half of a continuation's drawing*, DESIGN.md S42). */
@@ -490,7 +489,7 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
      *
      * The anonymous box reads as a paragraph, so it is a `P`, and the grouping element itself is the block: the measurement's walk over it stops at every descendant that is a block in its own right (*a block inside a block is measured once under its nearest owner*, S28), which leaves it exactly the runs CSS wraps. Inline children are tagged under the `P`; block children under the group, where they always were. Where an ancestor is already a block — an `<li>` holding a `<div>` — that ancestor's walk reaches this text today and nothing changes. A `P` that turns out to own nothing (its inline child was a footnote or a formula, blocks of their own) is pruned like any other empty element.
      *
-     * ponytail: one anonymous `P` per container, where CSS makes one box per run. Every word is placed where the browser placed it; what is coarser is the tree — `text <ul>…</ul> more text` reads as one paragraph before the list rather than two around it. A block is keyed by its element (`describeByBlock`), so a `P` per run wants the measurement to take a node range for a block; do that when a document that mixes runs and blocks needs its reading order exact.
+     * One `P` for each run, as CSS makes one box: the words before a block, between two blocks and after the last are read where they stand (S64, amended 2026-12-29). A block out of the flow, a float or an absolute box, divides nothing.
      *
      * @param self - The node block children go under.
      * @returns The anonymous `P`, when one was made.
@@ -498,16 +497,44 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
     const visitGrouped = (element: Element, self: StructureNode): StructureNode|null => {
         const inlineText = ( child: Element) => !isBlockLevel(child) && getComputedStyle(child).display !== 'none' && !INLINE_VOID.has(child.tagName) && (child.textContent ?? '').trim() !== '';
         const orphaned = [...element.childNodes].some((n) => n.nodeType === 3 && /\S/u.test((n as Text).data)) || [...element.children].some(inlineText);
+        // The nearest block above measures this text, unless that is an anonymous paragraph's box and a block stands between: its runs hold no words of a box inside it.
         let claimedAbove = false;
-        for (let up = element.parentElement; up && up !== container && !claimedAbove; up = up.parentElement) claimedAbove = describeByBlock.has(up);
-        let anonymous: StructureNode|null = null;
-        if (orphaned && !claimedAbove && !describeByBlock.has(element)) {
-            anonymous = node('P', self);
-            ownerByElement.set(element, anonymous.path);
-            block((element as HTMLElement), anonymous.tag, anonymous.path);
+        let boxed = isBlockLevel(element);
+        for (let up = element.parentElement; up && up !== container; up = up.parentElement) {
+            if (describeByBlock.has(up)) {
+                claimedAbove = !(boxed && anonymousBoxes.has(up));
+                break;
+            }
+            boxed ||= isBlockLevel(up);
         }
-        for (const child of element.children) visit(child, anonymous && !isBlockLevel(child) ? anonymous : self);
-        return anonymous;
+        if (!orphaned || claimedAbove || describeByBlock.has(element)) {
+            for (const child of element.children) visit(child, self);
+            return null;
+        }
+        const runs: { after: Element|null; nodes: ChildNode[]; }[] = [{ after: null, nodes: [] }];
+        for (const child of element.childNodes) {
+            if (child instanceof Element && dividesFlow(child)) runs.push({ after: child, nodes: [] });
+            else runs[runs.length - 1]!.nodes.push(child);
+        }
+        const paths: { after: Element|null; path: string; }[] = [];
+        let first: StructureNode|null = null;
+        for (const { after, nodes } of runs) {
+            if (after) visit(after, self);
+            const words = nodes.some((n) => (n.nodeType === 3 && /\S/u.test((n as Text).data)) || (n instanceof Element && inlineText(n)));
+            const anonymous = words ? node('P', self) : null;
+            if (anonymous) {
+                paths.push({ after, path: anonymous.path });
+                if (!first) {
+                    first = anonymous;
+                    anonymousBoxes.add(element);
+                    ownerByElement.set(element, anonymous.path);
+                    block((element as HTMLElement), anonymous.tag, anonymous.path);
+                }
+            }
+            for (const child of nodes) if (child instanceof Element) visit(child, anonymous && !isBlockLevel(child) ? anonymous : self);
+        }
+        if (paths.length > 1 || paths[0]?.after) runsByElement.set(element, paths);
+        return first;
     };
     /** Declare an element an artifact of `kind`, and make its path the owner of its text. */
     const artifact = (element: HTMLElement, kind: ArtifactKind): ArtifactDescriptor => {
@@ -700,12 +727,12 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
                 if (!cell.element)
                     continue;
                 ownerByElement.set(cell.element, cellNode.path);
-                // A cell holding blocks owns no text of its own: the blocks are tagged inside it and each owns its own. A cell holding words owns them.
+                // A cell holding blocks owns no text of its own: the blocks are tagged inside it and each owns its own, and words beside them are anonymous paragraphs. A cell holding words owns them.
                 const grouping = [...cell.element.children].some(isBlockLevel);
                 if (!grouping && (cell.element.textContent ?? '').trim() !== '')
                     block(cell.element, cellNode.tag, cellNode.path);
-                for (const child of cell.element.children)
-                    visit(child, cellNode);
+                if (grouping) visitGrouped(cell.element, cellNode);
+                else for (const child of cell.element.children) visit(child, cellNode);
             }
         }
         const walked: WalkTable = {
@@ -769,6 +796,8 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
         twins.push(element);
         const owner = ownerByElement.get(twin);
         if (owner !== undefined) ownerByElement.set(element, owner);
+        const runs = runsByElement.get(twin);
+        if (runs) runsByElement.set(element, runs);
         const structPath = structPathByElement.get(twin);
         if (structPath !== undefined) structPathByElement.set(element, structPath);
         const sourceRoot = svgRootOf.get(twin);
@@ -1121,7 +1150,7 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
      */
     const visit = (element: Element, parent: StructureNode) => {
         // An element that is not displayed is on no page (*a box Cicero kept and did not display is on no page*, S67), so it has no place in the tree and nothing under it does. It was never asked before because nothing presented one inside content: since Cicero's *every branch gets a place* (2026-09-21) a box outside a fragment's interval is kept in the clone with the word `away` (`display: none`, an inline style until 2026-10-11), its text emptied, so that the author's structural selectors hold on every page — and visited, a kept anchor refused the export as a link with no rectangles and a kept heading as one that painted no text. Engine-blind on purpose: an author's own `display: none` box is no more on a page than the engine's.
-        if (getComputedStyle(element).display === 'none') return;
+        if (getComputedStyle(element).display === 'none' || isSkipped(element)) return;
         // R4: a continuation is the tail of a block that is already in the tree. It introduces no node; it takes its twin's, so its words are measured and their marked content belongs to the element the author wrote.
         const twin = options.twinOf?.(element) ?? null;
         if (twin) {
@@ -1557,13 +1586,16 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
             throw new CasterError(`caster: <${tag.toLowerCase()}> at ${domPathOf(element, container)} is outside a <dl>`, { element: domPathOf(element, container) });
         }
 
-        // A disclosure widget groups blocks; its summary is the one that is always visible, and a `P` is what it reads as. Whether the engine painted the closed state is the engine's business — the walk tags what is in the DOM and the measurement finds no rectangle for what is not painted, which is the pruning rule everything else relies on.
+        // A disclosure widget groups blocks; its summary is the one that is always visible, and a `P` is what it reads as. What a closed one holds beside it the browser skips, and so does the walk (`isSkipped`).
         if (tag === 'DETAILS') {
             const self = noteLang(element, node('Div', parent, langAttrs(element)));
             visitGrouped(element, self);
             return;
         }
         if (tag === 'SUMMARY') {
+            // The triangle says whether the box can be opened, which means nothing on paper: it is painted, and it is no part of what is read.
+            const marker = markerOf(element);
+            if (marker?.hasAttribute(SHAPE_ATTRIBUTE)) shapes.push({ element: marker, owner: artifact(marker, 'layout').path, domPath: domPathOf(marker, container) });
             visitAsOwner(element, parent, 'P');
             return;
         }
@@ -1688,14 +1720,51 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
         list.length = 0;
         for (const heading of seen) list.push(heading);
     }
+    /** What the walk reads of an element's place among its siblings: an engine's own marks have none, but for a wrapper round one box. */
+    const unwrapped = (el: Element) => (options.transparentOf?.(el) && el.children.length === 1 ? el.children[0]! : el);
+    const placed = (parent: Element) => [...parent.children].map(unwrapped).filter((el) => !options.transparentOf?.(el));
+    /** The run's paragraph of each child of a box with several, asked once for the whole box. */
+    const runPaths = new Map<Node, string>();
     /**
-     * The owner key of text found directly inside `parent`: the nearest registered owner at or above it.
+     * Notes, for each child of `parent`, the paragraph of the run it stands in: the one after the nearest block before it. In a continuation that block is known by its twin, or by its place where the engine kept it undisplayed.
      *
+     * shortcut: an engine that drops the blocks a page consumed, as Paged.js does, leaves a run with no block before it to the block after it, or to the last run; a run of three pages between two blocks would be read as the last. Record the consumed blocks in its adapter if a document needs it.
+     */
+    const noteRuns = (parent: Element, runs: { after: Element|null; path: string; }[]) => {
+        const twin = options.twinOf?.(parent);
+        const here = twin ? placed(parent) : [];
+        const there = twin ? placed(twin) : [];
+        const kept = here.length === there.length;
+        const sources = new Map(here.map((el, i) => [el, options.twinOf?.(el) ?? (kept ? there[i] : undefined)]));
+        const pathAfter = new Map(runs.map(({ after, path }) => [after, path]));
+        let path = runs[0]!.path;
+        if (!kept) {
+            const next = [...sources.values()].find((source) => source && dividesFlow(source));
+            const before = runs.filter(({ after }) => !next || !after || after.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING);
+            path = before[before.length - 1]?.path ?? path;
+        }
+        for (const child of parent.childNodes) {
+            const element = child instanceof Element ? unwrapped(child) : null;
+            const source = element && twin ? sources.get(element) : element;
+            path = (source && pathAfter.get(source)) ?? path;
+            runPaths.set(child, path);
+        }
+    };
+    /**
+     * The owner key of text found directly inside `parent`: the nearest registered owner at or above it, and of a box with several anonymous paragraphs the one the text stands in.
+     *
+     * @param text - The text itself, which says where in such a box it stands.
      * @throws {CasterError} Text with no owner anywhere above it — Document and Sect may not contain content items.
      */
-    const ownerOf =( parent: Element): string => {
+    const ownerOf = (parent: Element, text?: Text): string => {
         let node: Element|null = parent;
-        for (; node && node !== container.parentElement; node = node.parentElement) {
+        let from: Node|null = text ?? null;
+        for (; node && node !== container.parentElement; from = node, node = node.parentElement) {
+            const runs = from && runsByElement.get(node);
+            if (runs) {
+                if (!runPaths.has(from as Node)) noteRuns(node, runs);
+                return runPaths.get(from as Node) as string;
+            }
             const owner = ownerByElement.get(node);
             if (owner !== undefined)
                 return owner;
@@ -1706,8 +1775,10 @@ export function walkStructure(container: HTMLElement, options: WalkOptions = {})
         tree,
         lang,
         blocks,
-        describe: (b) => {
+        describe: (b, text) => {
             const named = describeByBlock.get(b);
+            const runs = text && runsByElement.get(b);
+            if (named && runs) return { ...named, path: ownerOf(text.parentElement as Element, text) };
             if (!named)
                 throw new CasterError('caster: a block the walker did not register');
             return named;
@@ -1750,12 +1821,12 @@ function decoratedElements(container: HTMLElement): HTMLElement[] {
             return;
         if (element.tagName === 'HR' && !hasDrawnBorder(getComputedStyle(element)))
             return; // a solid rule is painted as its own rectangle by the HR branch above; see this function's note
-        if (!(element instanceof HTMLElement))
-            return;
+        if (!(element instanceof HTMLElement) || element.hasAttribute(SHAPE_ATTRIBUTE))
+            return; // a shape marker's paint is for the browser's own print; `collectListMarkers` draws it here
         const style = getComputedStyle(element);
         if (style.display === 'none' || style.visibility === 'hidden')
             return;
-        if (paintsDecoration(style))
+        if (paintsDecoration(style) && !isSkipped(element))
             out.push(element);
     };
     consider(container);
