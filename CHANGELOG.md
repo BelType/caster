@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.18 — 2026-12-30
 
 - **A closed `<details>` prints its summary and nothing else.** One with a paragraph inside was refused; one with a picture, a painted box, a table or bare words printed them over the text that follows, and said nothing. The same holds for `content-visibility: hidden`: what the browser skips is on no page (DESIGN.md S114, amended 2026-12-29).
 - **`text-overflow: ellipsis` draws its ellipsis**, where Chromium draws it and in the box's own font. The line was cut at the edge of its box and nothing said so. The letters the ellipsis hides are not in the file, so a copied or spoken line ends with "…" too.
